@@ -1,49 +1,107 @@
-import cv2
+"""
+Live view of the overhead camera (Intel RealSense D435, fixed mount).
+
+Usage:
+    python test_camera_stream.py                  # overhead camera
+    python test_camera_stream.py --camera wrist   # Orbbec on the UR5e wrist
+    python test_camera_stream.py --camera both    # side by side
+    python test_camera_stream.py --seconds 5      # auto-quit (smoke test)
+
+Keys: q = quit, s = save the current frame
+
+Cameras are opened by their stable /dev/v4l/by-id path, so the numbering can change between boots.
+Run test_cameras.py to list the cameras and check they work.
+"""
+
+import argparse
+import os
+import sys
 import time
+from collections import deque
 
-CAMERA_INDEX = 3
-TARGET_WIDTH = 1280
-TARGET_HEIGHT = 720
-TARGET_FPS = 30
+import cv2
+import numpy as np
 
-cap = cv2.VideoCapture(CAMERA_INDEX, cv2.CAP_DSHOW)
-cap.set(cv2.CAP_PROP_FRAME_WIDTH, TARGET_WIDTH)
-cap.set(cv2.CAP_PROP_FRAME_HEIGHT, TARGET_HEIGHT)
-cap.set(cv2.CAP_PROP_FPS, TARGET_FPS)
-cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+CAMERA_PATHS = {
+    "overhead": "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435_Intel_R__RealSense_TM__Depth_Camera_435-video-index0",
+    "wrist": "/dev/v4l/by-id/usb-Orbbec_R__Orbbec_Gemini_335Lg_CP4R84P000G2-video-index0",
+}
 
-actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-actual_fps = cap.get(cv2.CAP_PROP_FPS)
-print(f"Camera opened: {actual_w}x{actual_h} @ {actual_fps:.0f}fps")
-print("Press 'q' to quit, 's' to save a frame")
 
-frame_count = 0
-t0 = time.time()
+def open_camera(name: str, width: int, height: int, fps: int) -> cv2.VideoCapture:
+    path = CAMERA_PATHS[name]
+    cap = cv2.VideoCapture(path, cv2.CAP_V4L2)
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open the {name} camera at {path}")
+    if name == "wrist":  # compressed video: two uncompressed streams saturate the shared USB 2.0 bus
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, fps)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # keep latency low
+    return cap
 
-while True:
-    ret, frame = cap.read()
-    if not ret:
-        print("Failed to grab frame")
-        break
 
-    frame_count += 1
-    elapsed = time.time() - t0
-    live_fps = frame_count / elapsed if elapsed > 0 else 0
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Live camera view")
+    parser.add_argument("--camera", choices=["overhead", "wrist", "both"], default="overhead")
+    parser.add_argument("--width", type=int, default=640)
+    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--seconds", type=float, default=None, help="quit automatically after N seconds")
+    args = parser.parse_args()
 
-    cv2.putText(frame, f"FPS: {live_fps:.1f}", (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        print("No display found (DISPLAY is not set). Run this from a desktop session, not over plain SSH.")
+        return 1
 
-    cv2.imshow("D435 - press q to quit", frame)
+    names = ["overhead", "wrist"] if args.camera == "both" else [args.camera]
+    caps = {n: open_camera(n, args.width, args.height, args.fps) for n in names}
+    for n, cap in caps.items():
+        print(f"{n}: {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))}")
+    print("Press 'q' to quit, 's' to save a frame")
 
-    key = cv2.waitKey(1) & 0xFF
-    if key == ord('q'):
-        break
-    elif key == ord('s'):
-        path = f"d435_capture_{frame_count}.jpg"
-        cv2.imwrite(path, frame)
-        print(f"Saved {path}")
+    window = f"{args.camera} camera - q to quit, s to save"
+    times: deque[float] = deque(maxlen=30)  # rolling FPS over the last 30 frames
+    start = time.time()
+    saved = 0
 
-cap.release()
-cv2.destroyAllWindows()
-print(f"Done. Average FPS: {frame_count / (time.time() - t0):.1f}")
+    try:
+        while True:
+            frames = []
+            for n, cap in caps.items():
+                ok, frame = cap.read()
+                if not ok:
+                    print(f"Failed to grab a frame from the {n} camera")
+                    return 1
+                cv2.putText(frame, n, (10, frame.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+                frames.append(frame)
+
+            times.append(time.time())
+            if len(times) > 1:
+                fps = (len(times) - 1) / (times[-1] - times[0])
+                cv2.putText(frames[0], f"FPS: {fps:.1f}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+
+            cv2.imshow(window, np.hstack(frames) if len(frames) > 1 else frames[0])
+
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
+                break
+            if key == ord("s"):
+                for n, f in zip(names, frames):
+                    path = f"camera_{n}_live_{saved}.jpg"
+                    cv2.imwrite(path, f)
+                    print(f"Saved {path}")
+                saved += 1
+            if args.seconds is not None and time.time() - start >= args.seconds:
+                break
+    finally:
+        for cap in caps.values():
+            cap.release()
+        cv2.destroyAllWindows()
+    print("Done.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
