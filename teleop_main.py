@@ -20,6 +20,7 @@ Controls:
 FOOT PEDAL (on by default, --no-gripper turns it off): the pedal wired to UR3e input CI4 controls the UR5e Robotiq gripper.
   --pedal-mode toggle (default): each press closes the gripper, the next press opens it
   --pedal-mode hold:             closed while the pedal is pressed, open when released
+"Open" opens the gripper only to --gripper-open-pct (default 40%) of its full opening; "close" closes all the way.
 Keep the pedal released while the script starts (that level is taken as "released"). The gripper works
 whether or not the UR5e is following, and its command is part of the recorded action.
 
@@ -27,7 +28,7 @@ SAFETY: the UR5e moves while FOLLOW is on. Keep both e-stops in reach and the wo
 UR5e joint steps are clipped to --max-step rad per cycle.
 
 Usage:
-  python teleop_main.py [--no-cameras] [--no-display] [--no-gripper] [--hz 30] [--max-step 0.05]
+  python teleop_main.py [--no-cameras] [--no-display] [--no-gripper] [--gripper-open-pct 40] [--hz 30] [--max-step 0.05]
                         [--pedal-input CI4] [--pedal-mode toggle|hold] [--pedal-debounce-ms 80]
                         [--task "pick up the beans"] [--dataset-name NAME] [--dataset-root datasets] [--no-video]
 
@@ -107,6 +108,9 @@ def main() -> int:
     parser.add_argument("--no-display", action="store_true", help="open the cameras but start with no window")
     parser.add_argument("--no-gripper", action="store_true",
                         help="run without the Robotiq gripper and foot pedal (they are on by default)")
+    parser.add_argument("--gripper-open-pct", type=float, default=40.0, metavar="PCT",
+                        help="how far an 'open' command opens the gripper, as a percentage of its full opening "
+                             "(default 40; 100 = fully open). Closing is always all the way")
     parser.add_argument("--gripper", action="store_true", help=argparse.SUPPRESS)  # old flag, now the default
     parser.add_argument("--pedal-input", type=parse_input, default=parse_input("CI4"), help="UR3e input of the pedal")
     parser.add_argument("--pedal-mode", choices=["toggle", "hold"], default="toggle")
@@ -116,6 +120,8 @@ def main() -> int:
     parser.add_argument("--dataset-root", default="datasets", help="folder that holds the recorded datasets")
     parser.add_argument("--no-video", action="store_true", help="store camera frames as images instead of MP4 video")
     args = parser.parse_args()
+    if not 5.0 <= args.gripper_open_pct <= 100.0:
+        parser.error("--gripper-open-pct must be between 5 and 100")
     args.gripper = not args.no_gripper
 
     cameras = {}
@@ -133,6 +139,7 @@ def main() -> int:
             id="ur5e_follower",
             ip=args.follower_ip,
             use_gripper=args.gripper,
+            gripper_open_pos=1.0 - args.gripper_open_pct / 100.0,  # fraction of travel toward closed
             control_hz=args.hz,
             max_relative_target=args.max_step,
             cameras=cameras,

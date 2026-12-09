@@ -63,18 +63,37 @@ def main() -> int:
     times: deque[float] = deque(maxlen=30)  # rolling FPS over the last 30 frames
     start = time.time()
     saved = 0
+    fails: dict[str, int] = {}
 
     try:
         while True:
             frames = []
-            for n, cap in caps.items():
+            for n, cap in list(caps.items()):
                 ok, frame = cap.read()
                 if not ok:
-                    print(f"Failed to grab a frame from the {n} camera")
-                    return 1
+                    # The first reads after opening often fail, and a camera that re-enumerates on USB needs
+                    # reopening (its /dev/video node can change): retry, then reopen, before giving up.
+                    fails[n] = fails.get(n, 0) + 1
+                    if fails[n] % 15 == 0:
+                        print(f"No frames from the {n} camera for a while; reopening it...")
+                        cap.release()
+                        time.sleep(1.0)
+                        try:
+                            caps[n] = cap = open_camera(n, args.width, args.height, args.fps)
+                        except RuntimeError as e:
+                            print(e)
+                    if fails[n] >= 150:
+                        print(f"Failed to grab a frame from the {n} camera (is it still on USB? check dmesg)")
+                        return 1
+                    time.sleep(0.03)
+                    continue
+                fails[n] = 0
                 cv2.putText(frame, n, (10, frame.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
                 frames.append(frame)
 
+            if len(frames) < len(caps):
+                cv2.waitKey(1)
+                continue
             times.append(time.time())
             if len(times) > 1:
                 fps = (len(times) - 1) / (times[-1] - times[0])

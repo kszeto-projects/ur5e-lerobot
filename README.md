@@ -214,6 +214,7 @@ python teleop_main.py --no-gripper       # run without the gripper and pedal
 ```
 
 - `--pedal-mode toggle` (default): each press closes the gripper, the next press opens it. `hold`: closed while the pedal is pressed.
+- `--gripper-open-pct 40` (default): an "open" command opens the gripper to only 40% of its full opening; closing always goes all the way. Use `100` for fully open. The recorded gripper value stays 0 (open) .. 1 (closed) regardless of this limit.
 - Other options: `--pedal-input CI4`, `--pedal-debounce-ms 80`. `G` toggles the gripper from the keyboard for testing.
 - Keep the pedal released when the script starts: that level is taken as "released".
 - The gripper works whether or not the UR5e is following, and `gripper.pos` (0 open, 1 closed) is part of the recorded `observation.state` and `action`.
