@@ -22,7 +22,11 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 ## Repository Structure
 
 ```
-├── teleop_freedrive.py      # UR3 freedrive leader -> UR5 follower (RTDE only)
+├── teleop_main.py           # main script: UR3e leader -> UR5e follower, cameras, recording
+├── pedal.py                 # foot pedal (UR digital input over RTDE) with debounce
+├── test_pedal.py            # test the pedal over RTDE
+├── record_demo.py           # LeRobotDataset recorder used by teleop_main.py (--selftest)
+├── teleop_freedrive.py      # UR3 freedrive leader -> UR5 follower (RTDE only, no cameras)
 ├── test_connection.py       # RTDE connection test: ur3 / ur5
 ├── test_robot_adapter.py    # Read-only test of the UR5eFollower LeRobot class
 ├── robotiq_gripper.py       # Robotiq 2F gripper driver (URCap text protocol)
@@ -176,6 +180,44 @@ Notes:
 - UR5 joint steps are clipped to `--max-step` rad per cycle (default 0.05, about 1.5 rad/s at 30 Hz) and targets are kept within ±6.1 rad.
 - Each leader joint is mapped to the equivalent physical angle (multiple of 2π) closest to the follower's, so a joint that has accumulated many turns (the UR3 wrist_3 has read about −1630 rad) does not command the UR5 to spin hundreds of turns.
 - If the UR5's match move fails (protective stop, limits, unreachable pose), it prints a message and does not start following.
+
+## Recording Demonstrations (LeRobotDataset)
+
+`teleop_main.py` is the main script: UR3e leader, UR5e follower, live view of both cameras (`overhead` = RealSense, `wrist` = Orbbec), and recording through `record_demo.py` into a [LeRobotDataset](https://github.com/huggingface/lerobot).
+
+```bash
+python teleop_main.py --task "pick up the beans"
+python teleop_main.py --dataset-name beans_v1 --dataset-root datasets   # default: datasets/ur5e_demo_<timestamp>
+```
+
+Keys: `SPACE` freedrive (then `y` to follow), `R` start recording, `S` stop and save, `D` discard, `V` camera window, `E` toggle follow, `Q` quit.
+
+- Recording only works while the UR5e is following the UR3e, so every recorded `action` was really sent to the arm.
+- Per frame (30 Hz): `observation.state` (6 UR5e joint angles, rad), `observation.images.overhead`, `observation.images.wrist` (480×640 RGB, stored as MP4), `action` (the 6 joint targets sent to the UR5e) and the `task` text.
+- Saving an episode encodes the video and takes roughly as long as the episode itself (5 s of video took 5 s), so the UR5e pauses briefly while it saves.
+- Quit with an unsaved episode and it is discarded: press `S` first.
+- Check the recorder without any robot: `python record_demo.py --selftest`.
+- Camera note: both cameras share one USB 2.0 bus, so the wrist camera streams MJPG (uncompressed it stalls after a few seconds).
+
+Extra packages for recording: `uv pip install datasets pandas pyarrow av jsonlines` (do not install `lerobot[dataset]`: it pulls in `opencv-python-headless`, which breaks the camera window).
+
+## Foot Pedal -> Gripper
+
+A foot pedal wired to **Configurable Input 4 (CI4)** on the UR3e controls the Robotiq gripper on the UR5e. The pedal is read over RTDE from the UR3e (CI4 is bit 12 of the digital input field), debounced in software (80 ms), and drives the gripper through the UR5e.
+
+```bash
+python test_pedal.py                     # check the pedal over RTDE (press it a few times)
+python test_pedal.py --discover          # find which input the pedal is on
+python teleop_main.py                    # teleop; the pedal controls the gripper (default)
+python teleop_main.py --pedal-mode hold
+python teleop_main.py --no-gripper       # run without the gripper and pedal
+```
+
+- `--pedal-mode toggle` (default): each press closes the gripper, the next press opens it. `hold`: closed while the pedal is pressed.
+- Other options: `--pedal-input CI4`, `--pedal-debounce-ms 80`. `G` toggles the gripper from the keyboard for testing.
+- Keep the pedal released when the script starts: that level is taken as "released".
+- The gripper works whether or not the UR5e is following, and `gripper.pos` (0 open, 1 closed) is part of the recorded `observation.state` and `action`.
+- The gripper is reached through the Robotiq URCap socket (port 63352) on the UR5e. If that port does not answer, `teleop_main.py` stops with an error (use `--no-gripper` to run without it). Check Installation -> URCaps -> Robotiq on the pendant.
 
 ## LeRobot Classes
 

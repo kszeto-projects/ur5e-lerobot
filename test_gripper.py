@@ -1,7 +1,9 @@
+"""Robotiq gripper test: activate, open, close, 50%, open. Usage: python test_gripper.py [robot_ip]"""
+import sys
 import time
 from robotiq_gripper import RobotiqGripper
 
-ROBOT_IP = "192.168.1.100"
+ROBOT_IP = sys.argv[1] if len(sys.argv) > 1 else "192.168.0.99"  # UR5e
 GRIPPER_PORT = 63352
 
 print(f"Connecting to Robotiq gripper via {ROBOT_IP}:{GRIPPER_PORT}...")

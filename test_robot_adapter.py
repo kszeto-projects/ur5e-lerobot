@@ -8,6 +8,7 @@ import argparse
 import time
 from pathlib import Path
 
+from camera_paths import camera_paths
 from lerobot.cameras.opencv import OpenCVCameraConfig
 from lerobot.robots.ur5e_follower import UR5eFollower, UR5eFollowerConfig
 
@@ -17,18 +18,13 @@ parser.add_argument("--cameras", action="store_true", help="also read the overhe
 parser.add_argument("--no-gripper", action="store_true")
 args = parser.parse_args()
 
-# Stable /dev/v4l/by-id paths (device numbers can change between boots). Find them with test_cameras.py.
-CAMERA_PATHS = {
-    "overhead": "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435_Intel_R__RealSense_TM__Depth_Camera_435-video-index0",
-    "wrist": "/dev/v4l/by-id/usb-Orbbec_R__Orbbec_Gemini_335Lg_CP4R84P000G2-video-index0",
-}
 cameras = {}
 if args.cameras:
     cameras = {
         name: OpenCVCameraConfig(
             index_or_path=Path(path), width=640, height=480, fps=30, fourcc="MJPG" if name == "wrist" else None
         )
-        for name, path in CAMERA_PATHS.items()
+        for name, path in camera_paths().items()
     }
 
 robot = UR5eFollower(

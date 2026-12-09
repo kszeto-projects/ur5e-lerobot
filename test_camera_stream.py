@@ -22,14 +22,12 @@ from collections import deque
 import cv2
 import numpy as np
 
-CAMERA_PATHS = {
-    "overhead": "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435_Intel_R__RealSense_TM__Depth_Camera_435-video-index0",
-    "wrist": "/dev/v4l/by-id/usb-Orbbec_R__Orbbec_Gemini_335Lg_CP4R84P000G2-video-index0",
-}
+from camera_paths import camera_paths
+
 
 
 def open_camera(name: str, width: int, height: int, fps: int) -> cv2.VideoCapture:
-    path = CAMERA_PATHS[name]
+    path = camera_paths()[name]
     cap = cv2.VideoCapture(path, cv2.CAP_V4L2)
     if not cap.isOpened():
         raise RuntimeError(f"Could not open the {name} camera at {path}")

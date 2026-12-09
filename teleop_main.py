@@ -2,7 +2,7 @@
 Main teleoperation script: UR3e leader (hand-guided freedrive) -> UR5e follower, with cameras.
 
 Built on the LeRobot classes (UR3eLeader / UR5eFollower). Start new work (recording, policies, ...) in
-`on_step()` below.
+`on_step()` below. Demonstrations are recorded into a LeRobotDataset by record_demo.py.
 
 Controls:
   SPACE   - toggle UR3e freedrive. When turning it ON you are asked whether the UR5e should follow:
@@ -10,14 +10,28 @@ Controls:
               n = freedrive only, UR5e does not move
               any other key = cancel
   E       - toggle FOLLOW on/off while the UR3e is in freedrive (same prompt / slow match move)
+  R       - start recording an episode (only while the UR5e is following the UR3e)
+  S       - stop and SAVE the episode to the dataset (video encoding can take a few seconds)
+  D       - discard the current episode
+  G       - toggle the UR5e gripper from the keyboard (same as a pedal press)
   V       - toggle the live camera window
   Q       - quit (freedrive and following are always stopped on exit)
+
+FOOT PEDAL (on by default, --no-gripper turns it off): the pedal wired to UR3e input CI4 controls the UR5e Robotiq gripper.
+  --pedal-mode toggle (default): each press closes the gripper, the next press opens it
+  --pedal-mode hold:             closed while the pedal is pressed, open when released
+Keep the pedal released while the script starts (that level is taken as "released"). The gripper works
+whether or not the UR5e is following, and its command is part of the recorded action.
 
 SAFETY: the UR5e moves while FOLLOW is on. Keep both e-stops in reach and the workspace clear.
 UR5e joint steps are clipped to --max-step rad per cycle.
 
 Usage:
-  python teleop_main.py [--no-cameras] [--no-display] [--gripper] [--hz 30] [--max-step 0.05]
+  python teleop_main.py [--no-cameras] [--no-display] [--no-gripper] [--hz 30] [--max-step 0.05]
+                        [--pedal-input CI4] [--pedal-mode toggle|hold] [--pedal-debounce-ms 80]
+                        [--task "pick up the beans"] [--dataset-name NAME] [--dataset-root datasets] [--no-video]
+
+Recorded data goes to <dataset-root>/<dataset-name> (default datasets/ur5e_demo_<timestamp>).
 
 Requires Remote Control enabled on both pendants and no program running.
 Close any other camera viewer (test_camera_stream.py) first: only one process can open a camera.
@@ -36,28 +50,29 @@ sys.path.insert(0, str(Path(__file__).parent))  # robotiq_gripper, teleop_freedr
 from lerobot.cameras.opencv import OpenCVCameraConfig
 from lerobot.robots.ur5e_follower import JOINT_NAMES, UR5eFollower, UR5eFollowerConfig
 from lerobot.teleoperators.ur3e_leader import UR3eLeader, UR3eLeaderConfig
+from camera_paths import camera_paths
+from pedal import DebouncedPedal, bit_name, gripper_target, parse_input
+from record_demo import DemoRecorder
 from teleop_freedrive import Keyboard
 
 ALIGN_TOLERANCE = 0.05  # rad; below this the arms count as already aligned
 
-# Stable /dev/v4l/by-id paths (device numbers change between boots). Find them with test_cameras.py.
-CAMERA_PATHS = {
-    "overhead": "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435_Intel_R__RealSense_TM__Depth_Camera_435-video-index0",
-    "wrist": "/dev/v4l/by-id/usb-Orbbec_R__Orbbec_Gemini_335Lg_CP4R84P000G2-video-index0",
-}
 
 # Both cameras share one USB 2.0 bus; two uncompressed 640x480@30 streams saturate it and the wrist camera
 # stalls after a few seconds. MJPG (compressed) on the wrist camera fixes that.
 CAMERA_FOURCC = {"wrist": "MJPG"}
 
 
-def on_step(obs: dict, action: dict, following: bool) -> None:
+def on_step(obs: dict, action: dict, following: bool, recorder: DemoRecorder) -> None:
     """Called once per control cycle with the follower's observation and the action (UR5e joint targets,
     gripper 0-1) taken from the leader. `obs` holds '<joint>.pos' floats plus 'overhead' / 'wrist'
     (H, W, 3) uint8 RGB images. `action` is the clipped command actually sent while following.
 
-    TODO: start work here, e.g. record (obs, action) frames to a LeRobotDataset, or run a policy.
+    Records the frame while an episode is being recorded and the UR5e is following (so `action` is a
+    command that was really sent). Add other per-step work (e.g. running a policy) here.
     """
+    if recorder.recording and following:
+        recorder.add_frame(obs, action)
 
 
 WINDOW = "cameras (V to hide)"
@@ -90,8 +105,18 @@ def main() -> int:
     parser.add_argument("--max-step", type=float, default=0.05, help="max UR5e joint step per cycle (rad)")
     parser.add_argument("--no-cameras", action="store_true", help="don't open the cameras")
     parser.add_argument("--no-display", action="store_true", help="open the cameras but start with no window")
-    parser.add_argument("--gripper", action="store_true", help="enable the Robotiq gripper on the UR5e")
+    parser.add_argument("--no-gripper", action="store_true",
+                        help="run without the Robotiq gripper and foot pedal (they are on by default)")
+    parser.add_argument("--gripper", action="store_true", help=argparse.SUPPRESS)  # old flag, now the default
+    parser.add_argument("--pedal-input", type=parse_input, default=parse_input("CI4"), help="UR3e input of the pedal")
+    parser.add_argument("--pedal-mode", choices=["toggle", "hold"], default="toggle")
+    parser.add_argument("--pedal-debounce-ms", type=float, default=80.0)
+    parser.add_argument("--task", default="UR3e leader teleoperation demo", help="task description stored with the data")
+    parser.add_argument("--dataset-name", default=time.strftime("ur5e_demo_%Y%m%d_%H%M%S"))
+    parser.add_argument("--dataset-root", default="datasets", help="folder that holds the recorded datasets")
+    parser.add_argument("--no-video", action="store_true", help="store camera frames as images instead of MP4 video")
     args = parser.parse_args()
+    args.gripper = not args.no_gripper
 
     cameras = {}
     if not args.no_cameras:
@@ -99,7 +124,7 @@ def main() -> int:
             name: OpenCVCameraConfig(
                 index_or_path=Path(path), width=640, height=480, fps=30, fourcc=CAMERA_FOURCC.get(name)
             )
-            for name, path in CAMERA_PATHS.items()
+            for name, path in camera_paths().items()
         }
 
     leader = UR3eLeader(UR3eLeaderConfig(id="ur3e_leader", ip=args.leader_ip))
@@ -122,6 +147,22 @@ def main() -> int:
         leader.disconnect()
         raise
     print("Connected.\n")
+    pedal = None
+    grip_cmd = 0.0  # 0 = open, 1 = closed
+    if args.gripper:
+        grip_cmd = 1.0 if follower.get_gripper() > 0.5 else 0.0
+        leader.set_gripper(grip_cmd)  # the recorded action starts from the real gripper state
+        pedal = DebouncedPedal(leader.get_digital_input_bits, args.pedal_input, args.pedal_debounce_ms / 1000)
+        print(f"Gripper on. Pedal {bit_name(args.pedal_input)} ({args.pedal_mode} mode, released level = {pedal.idle}); "
+              f"gripper is {'closed' if grip_cmd else 'open'}.\n")
+    recorder = DemoRecorder(
+        follower,
+        root=Path(args.dataset_root) / args.dataset_name,
+        fps=int(args.hz),
+        task=args.task,
+        use_videos=not args.no_video,
+        repo_id=f"local/{args.dataset_name}",
+    )
     print(__doc__)
     print("─" * 50)
 
@@ -150,6 +191,12 @@ def main() -> int:
     def set_freedrive(on: bool) -> None:
         leader.set_freedrive(on)
         print("[FREEDRIVE ON]  Guide the UR3e freely" if on else "[FREEDRIVE OFF] UR3e holding position")
+
+    def set_gripper(target: float, source: str) -> None:
+        nonlocal grip_cmd
+        grip_cmd = follower.set_gripper(target)
+        leader.set_gripper(grip_cmd)  # recorded action
+        print(f"\n[GRIPPER] {'CLOSE' if grip_cmd > 0.5 else 'OPEN'} ({source})")
 
     def stop_following() -> None:
         nonlocal following
@@ -197,6 +244,23 @@ def main() -> int:
                               "(y = yes / other = cancel)")
                     else:
                         print("\n[FOLLOW] Enable UR3e freedrive first (SPACE)")
+                elif key == "g":
+                    if pedal is None:
+                        print("\n[GRIPPER] The gripper is off (started with --no-gripper)")
+                    else:
+                        set_gripper(0.0 if grip_cmd > 0.5 else 1.0, "keyboard")
+                elif key == "r":
+                    if recorder.recording:
+                        print("\n[REC] Already recording (S = save, D = discard)")
+                    elif not following:
+                        print("\n[REC] The UR5e must be following the UR3e to record (SPACE, then y)")
+                    else:
+                        print()
+                        recorder.start()
+                elif key == "s":
+                    recorder.save()
+                elif key == "d":
+                    recorder.discard()
                 elif key == "v":
                     if camera_names:
                         display = not display
@@ -207,20 +271,28 @@ def main() -> int:
                     print("\nQuitting...")
                     break
 
+                # ── foot pedal -> gripper (works with or without following) ──
+                if pedal is not None:
+                    target = gripper_target(args.pedal_mode, pedal.update(), grip_cmd)
+                    if target is not None and target != grip_cmd:
+                        set_gripper(target, f"pedal {bit_name(args.pedal_input)}")
+
                 # ── observe, act ────────────────────────────────────────────
                 action = leader.get_action()
                 if following:
                     action = follower.send_action(action)  # arm command first: never wait on cameras
                 obs = follower.get_observation()
 
-                on_step(obs, action, following)
+                on_step(obs, action, following, recorder)
 
                 if display:
                     show_cameras(obs, camera_names)
 
                 joints = [f"{obs[f'{n}.pos']:.2f}" for n in JOINT_NAMES]
                 state = f"{'FREEDRIVE' if leader.freedrive_on else '         '} | {'FOLLOW' if following else '      '}"
-                print(f"\r{state} | UR5e q={joints}   ", end="", flush=True)
+                rec = f"REC {recorder.frames:5d}fr" if recorder.recording else "           "
+                grip = f" | GRIP {'closed' if grip_cmd > 0.5 else 'open  '}" if pedal is not None else ""
+                print(f"\r{rec} | {state}{grip} | UR5e q={joints}   ", end="", flush=True)
 
                 sleep_t = dt - (time.time() - t_start)
                 if sleep_t > 0:
@@ -235,7 +307,8 @@ def main() -> int:
         traceback.print_exc()
     finally:
         cv2.destroyAllWindows()
-        for step in (stop_following, lambda: leader.set_freedrive(False), follower.disconnect, leader.disconnect):
+        for step in (stop_following, recorder.finalize, lambda: leader.set_freedrive(False), follower.disconnect,
+                     leader.disconnect):
             try:
                 step()
             except Exception as e:  # keep cleaning up the rest

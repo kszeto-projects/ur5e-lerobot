@@ -15,6 +15,7 @@ env/
 
 # Data / episodes
 episodes/
+datasets/
 *.pt
 *.pkl
 *.h5
