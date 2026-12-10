@@ -50,6 +50,19 @@ class DemoRecorder:
             hw_to_dataset_features(self.robot.observation_features, "observation", use_video=self.use_videos),
         )
         num_cameras = sum(1 for v in self.robot.observation_features.values() if isinstance(v, tuple))
+        if (self.root / "meta" / "info.json").exists():
+            # Collecting many demonstrations of one task over several sessions: append to the dataset.
+            ds = LeRobotDataset.resume(self.repo_id, root=self.root, image_writer_threads=4 * num_cameras)
+            old = {k: v["shape"] for k, v in ds.features.items() if k.startswith(("observation", "action"))}
+            new = {k: v["shape"] for k, v in features.items()}
+            if old != new:
+                raise RuntimeError(
+                    f"Cannot append to {self.root}: its features {old} differ from this session's {new} "
+                    "(e.g. recorded with --no-gripper, or different cameras). Use another --dataset-name."
+                )
+            self.episodes = ds.meta.total_episodes
+            print(f"[REC] Appending to existing dataset with {self.episodes} episode(s)")
+            return ds
         return LeRobotDataset.create(
             self.repo_id,
             self.fps,
@@ -119,7 +132,7 @@ class DemoRecorder:
             self.dataset.clear_episode_buffer()
         if self.dataset is not None:
             self.dataset.finalize()
-            print(f"[REC] Dataset closed: {self.episodes} episode(s) in {self.root}")
+            print(f"[REC] Dataset closed: {self.episodes} episode(s) in total in {self.root}")
 
 
 # ── self-test ────────────────────────────────────────────────────────────────
@@ -129,7 +142,7 @@ def selftest() -> int:
     from lerobot.robots.ur5e_follower import JOINT_NAMES, UR5eFollower, UR5eFollowerConfig
 
     cams = {n: OpenCVCameraConfig(index_or_path=0, width=640, height=480, fps=30) for n in ("overhead", "wrist")}
-    robot = UR5eFollower(UR5eFollowerConfig(id="selftest", use_gripper=False, cameras=cams))  # not connected
+    robot = UR5eFollower(UR5eFollowerConfig(id="selftest", use_gripper=True, cameras=cams))  # not connected
     tmp = Path(tempfile.mkdtemp(prefix="ur5e_record_selftest_"))
     root = tmp / "dataset"
     n_frames, n_episodes = 45, 2
@@ -142,12 +155,28 @@ def selftest() -> int:
             for i in range(n_frames):
                 q = np.array([0.5, -1.5, 1.2, -1.3, 4.7, 0.0]) + 0.01 * i
                 obs = {f"{n}.pos": float(v) for n, v in zip(JOINT_NAMES, q)}
+                obs["gripper.pos"] = float(ep)  # 0 open / 1 closed
                 obs["overhead"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
                 obs["wrist"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
                 action = {f"{n}.pos": float(v) + 0.02 for n, v in zip(JOINT_NAMES, q)}
+                action["gripper.pos"] = float(ep)
                 rec.add_frame(obs, action)
             rec.save()
         rec.finalize()
+
+        # a second session appends to the same dataset
+        rec2 = DemoRecorder(robot, root, fps=30, task="selftest")
+        rec2.start()
+        for i in range(n_frames):
+            q = np.array([0.5, -1.5, 1.2, -1.3, 4.7, 0.0]) + 0.01 * i
+            obs = {f"{n}.pos": float(v) for n, v in zip(JOINT_NAMES, q)}
+            obs["gripper.pos"] = 1.0
+            obs["overhead"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
+            obs["wrist"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
+            rec2.add_frame(obs, {**{f"{n}.pos": float(v) + 0.02 for n, v in zip(JOINT_NAMES, q)}, "gripper.pos": 1.0})
+        rec2.save()
+        rec2.finalize()
+        n_episodes += 1
 
         ds = LeRobotDataset("local/ur5e_demo", root=root)
         print(f"\nRead back: {ds.num_episodes} episodes, {ds.num_frames} frames, fps={ds.fps}")
@@ -156,13 +185,14 @@ def selftest() -> int:
         for k in ("observation.state", "action", "observation.images.overhead", "observation.images.wrist"):
             print(f"  {k}: shape={tuple(item[k].shape)} dtype={item[k].dtype}")
         checks = {
-            "2 episodes": ds.num_episodes == n_episodes,
+            "3 episodes (2 + 1 appended)": ds.num_episodes == n_episodes,
             "frame count": ds.num_frames == n_frames * n_episodes,
-            "state has 6 values": tuple(item["observation.state"].shape) == (6,),
-            "action has 6 values": tuple(item["action"].shape) == (6,),
+            "state has 7 values (6 joints + gripper)": tuple(item["observation.state"].shape) == (7,),
+            "action has 7 values (6 joints + gripper)": tuple(item["action"].shape) == (7,),
             "overhead image": tuple(item["observation.images.overhead"].shape) == (3, 480, 640),
             "wrist image": tuple(item["observation.images.wrist"].shape) == (3, 480, 640),
             "action recorded": abs(float(item["action"][0]) - 0.52) < 1e-4,
+            "gripper in last episode": abs(float(ds[ds.num_frames - 1]["action"][6]) - 1.0) < 1e-4,
         }
         for name, passed in checks.items():
             print(f"  [{'OK' if passed else 'FAIL'}] {name}")

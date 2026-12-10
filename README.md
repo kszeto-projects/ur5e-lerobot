@@ -177,7 +177,7 @@ When enabling freedrive, answer the prompt:
 
 Notes:
 
-- UR5 joint steps are clipped to `--max-step` rad per cycle (default 0.05, about 1.5 rad/s at 30 Hz) and targets are kept within ±6.1 rad.
+- UR5 joint steps are clipped to `--max-step` rad per cycle (teleop_main default 0.08, about 2.4 rad/s at 30 Hz) and targets are kept within ±6.1 rad. In `teleop_main.py`, `--lookahead` (default 0.05 s) and `--gain` (default 600) set how tightly the UR5e tracks the UR3e: lower lookahead and higher gain track tighter but jerkier.
 - Each leader joint is mapped to the equivalent physical angle (multiple of 2π) closest to the follower's, so a joint that has accumulated many turns (the UR3 wrist_3 has read about −1630 rad) does not command the UR5 to spin hundreds of turns.
 - If the UR5's match move fails (protective stop, limits, unreachable pose), it prints a message and does not start following.
 
@@ -186,8 +186,9 @@ Notes:
 `teleop_main.py` is the main script: UR3e leader, UR5e follower, live view of both cameras (`overhead` = RealSense, `wrist` = Orbbec), and recording through `record_demo.py` into a [LeRobotDataset](https://github.com/huggingface/lerobot).
 
 ```bash
+python teleop_main.py                       # task "grasp the clear pitcher", dataset datasets/ur5e_grasp_pitcher
 python teleop_main.py --task "pick up the beans"
-python teleop_main.py --dataset-name beans_v1 --dataset-root datasets   # default: datasets/ur5e_demo_<timestamp>
+python teleop_main.py --dataset-name beans_v1 --dataset-root datasets   # an existing dataset is appended to, not overwritten
 ```
 
 Keys: `SPACE` freedrive (then `y` to follow), `R` start recording, `S` stop and save, `D` discard, `V` camera window, `E` toggle follow, `Q` quit.

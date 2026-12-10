@@ -54,3 +54,5 @@ lerobot/outputs/
 # Secrets / configs with credentials
 *.env
 .env*
+datasets_train/
+remote_training/*.tar.gz

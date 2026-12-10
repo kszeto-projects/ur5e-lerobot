@@ -28,11 +28,12 @@ SAFETY: the UR5e moves while FOLLOW is on. Keep both e-stops in reach and the wo
 UR5e joint steps are clipped to --max-step rad per cycle.
 
 Usage:
-  python teleop_main.py [--no-cameras] [--no-display] [--no-gripper] [--gripper-open-pct 40] [--hz 30] [--max-step 0.05]
+  python teleop_main.py [--no-cameras] [--no-display] [--no-gripper] [--gripper-open-pct 40] [--hz 30] [--max-step 0.08] [--lookahead 0.05] [--gain 600]
                         [--pedal-input CI4] [--pedal-mode toggle|hold] [--pedal-debounce-ms 80]
-                        [--task "pick up the beans"] [--dataset-name NAME] [--dataset-root datasets] [--no-video]
+                        [--task "grasp the clear pitcher"] [--dataset-name ur5e_grasp_pitcher] [--dataset-root datasets] [--no-video]
 
-Recorded data goes to <dataset-root>/<dataset-name> (default datasets/ur5e_demo_<timestamp>).
+Recorded data goes to <dataset-root>/<dataset-name> (default datasets/ur5e_grasp_pitcher, task "grasp the clear pitcher").
+Episodes from later sessions are appended to the same dataset, so keep the same name to collect one task over several sessions.
 
 Requires Remote Control enabled on both pendants and no program running.
 Close any other camera viewer (test_camera_stream.py) first: only one process can open a camera.
@@ -103,7 +104,10 @@ def main() -> int:
     parser.add_argument("--leader-ip", default="192.168.0.111", help="UR3e (leader) IP")
     parser.add_argument("--follower-ip", default="192.168.0.99", help="UR5e (follower) IP")
     parser.add_argument("--hz", type=float, default=30.0)
-    parser.add_argument("--max-step", type=float, default=0.05, help="max UR5e joint step per cycle (rad)")
+    parser.add_argument("--max-step", type=float, default=0.08, help="max UR5e joint step per cycle (rad)")
+    parser.add_argument("--lookahead", type=float, default=0.05, metavar="S",
+                        help="servoJ lookahead time, 0.03-0.2 s: smaller = tighter tracking, less smoothing")
+    parser.add_argument("--gain", type=float, default=600.0, help="servoJ gain, 100-2000: larger = tighter tracking")
     parser.add_argument("--no-cameras", action="store_true", help="don't open the cameras")
     parser.add_argument("--no-display", action="store_true", help="open the cameras but start with no window")
     parser.add_argument("--no-gripper", action="store_true",
@@ -115,8 +119,9 @@ def main() -> int:
     parser.add_argument("--pedal-input", type=parse_input, default=parse_input("CI4"), help="UR3e input of the pedal")
     parser.add_argument("--pedal-mode", choices=["toggle", "hold"], default="toggle")
     parser.add_argument("--pedal-debounce-ms", type=float, default=80.0)
-    parser.add_argument("--task", default="UR3e leader teleoperation demo", help="task description stored with the data")
-    parser.add_argument("--dataset-name", default=time.strftime("ur5e_demo_%Y%m%d_%H%M%S"))
+    parser.add_argument("--task", default="grasp the clear pitcher", help="task description stored with every frame")
+    parser.add_argument("--dataset-name", default="ur5e_grasp_pitcher",
+                        help="dataset folder; if it already exists new episodes are appended to it")
     parser.add_argument("--dataset-root", default="datasets", help="folder that holds the recorded datasets")
     parser.add_argument("--no-video", action="store_true", help="store camera frames as images instead of MP4 video")
     args = parser.parse_args()
@@ -142,6 +147,8 @@ def main() -> int:
             gripper_open_pos=1.0 - args.gripper_open_pct / 100.0,  # fraction of travel toward closed
             control_hz=args.hz,
             max_relative_target=args.max_step,
+            servo_lookahead_time=args.lookahead,
+            servo_gain=args.gain,
             cameras=cameras,
         )
     )
