@@ -58,3 +58,8 @@ datasets_train/
 remote_training/*.tar.gz
 deploy/runs/
 remote_training_place/*.tar.gz
+
+# Model weights, generated GPU shim, run traces
+deploy/ur5e_*_smolvla/model/model.safetensors
+deploy/.gpu_site/
+deploy/runs/
