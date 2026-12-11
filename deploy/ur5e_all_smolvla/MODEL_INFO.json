@@ -1,0 +1,58 @@
+{
+  "run": "ur5e_all_smolvla_10k",
+  "job_name": "ur5e_all_smolvla_10k",
+  "checkpoint_step": 10000,
+  "policy_type": "smolvla",
+  "base_model": "lerobot/smolvla_base",
+  "vlm_model_name": "HuggingFaceTB/SmolVLM2-500M-Video-Instruct",
+  "dataset_root": "/home/kszeto/Documents/Projects/physical-ai-ur5/training/bundle/remote_training/ur5e_pitcher_snapshot_21ep",
+  "dataset_name": "ur5e_pitcher_snapshot_21ep",
+  "episodes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "tasks": [
+    "grasp the clear pitcher",
+    "pour water from the clear pitcher into the cup"
+  ],
+  "batch_size": 32,
+  "total_steps": 10000,
+  "final_train_loss": 0.012,
+  "rename_map": {
+    "observation.images.overhead": "observation.images.camera1",
+    "observation.images.wrist": "observation.images.camera2"
+  },
+  "git_commit": "45d62ab-dirty",
+  "packaged_at": "2026-12-10T11:11:14",
+  "name": "ur5e_all_smolvla",
+  "offline_check": {
+    "episode": 0,
+    "frames": 300,
+    "mean_joint_err_rad": [
+      0.0091,
+      0.0083,
+      0.0119,
+      0.019,
+      0.0173,
+      0.0133
+    ],
+    "gripper_agreement": 1.0
+  }
+}

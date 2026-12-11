@@ -56,3 +56,5 @@ lerobot/outputs/
 .env*
 datasets_train/
 remote_training/*.tar.gz
+deploy/runs/
+remote_training_place/*.tar.gz

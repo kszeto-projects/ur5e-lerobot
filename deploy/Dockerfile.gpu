@@ -1,0 +1,2 @@
+FROM dustynv/pytorch:2.7-r36.4.0-cu128-24.04
+RUN apt-get update && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 v4l-utils libsndfile1 ffmpeg && rm -rf /var/lib/apt/lists/*
