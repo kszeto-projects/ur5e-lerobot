@@ -63,3 +63,4 @@ remote_training_place/*.tar.gz
 deploy/ur5e_*_smolvla/model/model.safetensors
 deploy/.gpu_site/
 deploy/runs/
+remote_training_pipette/*.tar.gz

@@ -1,6 +1,6 @@
 # UR3e / UR5e + LeRobot
 
-Integration of Universal Robots arms with [LeRobot](https://github.com/huggingface/lerobot) for imitation learning data collection: a **UR3e leader** (hand-guided in freedrive) and a **UR5e follower** that mirrors its joint angles. Optional Robotiq 2F gripper and camera support on the follower.
+Integration of Universal Robots arms with [LeRobot](https://github.com/huggingface/lerobot): a **UR3e leader** (hand-guided in freedrive) and a **UR5e follower** that mirrors its joint angles, with a Robotiq 2F-85 gripper (foot pedal) and two cameras on the follower. The setup is used to **record demonstrations**, **fine-tune [SmolVLA](https://huggingface.co/lerobot/smolvla_base)**, and **run the trained policy live** on the UR5e (task: grasp a clear measuring pitcher, then pour it into a cup).
 
 ## Hardware
 
@@ -8,34 +8,42 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 |---|---|
 | Leader arm | Universal Robots UR3e, `192.168.0.111` |
 | Follower arm | Universal Robots UR5e, `192.168.0.99` |
-| Gripper | Robotiq 2F-85 or 2F-140 (tool I/O port), optional, not yet tested on this setup |
-| Camera | Optional (e.g. Intel RealSense D435 via OpenCV), not required for the freedrive test |
-| Workstation | Linux aarch64 (Jetson, JetPack 6), Python 3.12 |
+| Gripper | Robotiq 2F-85 on the UR5e (URCap socket, port 63352), controlled by a foot pedal while recording |
+| Pedal | Foot pedal on the UR3e Configurable Input 4 (CI4), read over RTDE |
+| Cameras | `overhead` Intel RealSense, `wrist` Orbbec Gemini 335Lg (both streamed through OpenCV/V4L2, MJPG) |
+| Workstation | NVIDIA Jetson AGX Orin (JetPack 6, aarch64), Python 3.12; policy inference runs in a Docker container (see below) |
 
 ## What's Working
 
-- RTDE connection to both arms (`test_connection.py ur3|ur5`)
-- UR3 freedrive with the UR5 mirroring its joint angles, with a slow "match pose" move before following (`teleop_freedrive.py`)
-- `UR5eFollower` (LeRobot `Robot`) and `UR3eLeader` (LeRobot `Teleoperator`) classes
-- Robotiq gripper control via URCap text protocol (port 63352), code written but untested here
+- RTDE connection to both arms (`test_connection.py ur3|ur5`), UR3 freedrive with the UR5 mirroring it (`teleop_freedrive.py`, `teleop_main.py`).
+- `UR5eFollower` (LeRobot `Robot`) and `UR3eLeader` (LeRobot `Teleoperator`) classes, Robotiq gripper control, foot-pedal gripper, two cameras.
+- Demonstration recording to LeRobot datasets (`teleop_main.py`): 21 grasp+pour episodes and 7 "place pitcher down" episodes so far.
+- SmolVLA fine-tuning (done on a separate GPU machine from the remote training bundles) and **live policy runs on the UR5e** from the Jetson GPU via Docker.
+- Live run: the arm opens the gripper, homes, approaches the pitcher, closes on the handle, hands off from the grasp model to the pour task and pours, with a live camera window. **It works in some runs and not others; see [Results and known limitations](#results-and-known-limitations).**
 
 ## Repository Structure
 
 ```
 ├── teleop_main.py           # main script: UR3e leader -> UR5e follower, cameras, recording
 ├── pedal.py                 # foot pedal (UR digital input over RTDE) with debounce
-├── test_pedal.py            # test the pedal over RTDE
 ├── record_demo.py           # LeRobotDataset recorder used by teleop_main.py (--selftest)
+├── camera_paths.py          # resolves stable /dev/v4l/by-id|by-path camera paths (used by the launcher)
 ├── teleop_freedrive.py      # UR3 freedrive leader -> UR5 follower (RTDE only, no cameras)
-├── test_connection.py       # RTDE connection test: ur3 / ur5
-├── test_robot_adapter.py    # Read-only test of the UR5eFollower LeRobot class
 ├── robotiq_gripper.py       # Robotiq 2F gripper driver (URCap text protocol)
-├── test_cameras.py          # Camera discovery and index detection
-├── test_camera_stream.py    # Live camera feed with FPS overlay
-├── test_gripper.py          # Gripper activation and motion test
-├── test_gripper_port.py     # Network port scan for gripper
-├── test_gripper_modbus.py   # Gripper Modbus diagnostics
-├── scan_modbus.py           # Modbus scan
+├── test_*.py, scan_modbus.py  # connection / pedal / camera / gripper / adapter tests
+├── datasets/                # recorded LeRobot datasets
+│   ├── ur5e_grasp_pitcher/  #   21 episodes: grasp (and pour) the clear pitcher
+│   └── ur5e_place_pitcher/  #   7 episodes (5,201 frames): "place the clear pitcher down"
+├── datasets_train/          # frozen training snapshot (ur5e_pitcher_snapshot_21ep), gitignored
+├── remote_training/         # bundle for training on another machine (grasp+pour, Git LFS tarball)
+├── remote_training_place/   # bundle for the place-pitcher dataset (gitignored tarball, README, train script)
+├── deploy/                  # running trained policies on the robot (see "Running a policy")
+│   ├── run_gpu.sh                 # launcher: Docker (CUDA torch) + the project .venv
+│   ├── Dockerfile.gpu             # dustynv/pytorch image + camera/audio libs
+│   ├── sitecustomize_gpu.py       # shims for torch 2.7 vs LeRobot 0.7.1 (container only)
+│   ├── ur5e_grasp_smolvla/        # grasp-only checkpoint + THE runner script (run_smolvla_ur5e.py)
+│   ├── ur5e_all_smolvla/          # grasp+pour checkpoint (weights are gitignored)
+│   └── runs/                      # per-run CSV traces + wrist snapshots (gitignored)
 └── lerobot/                 # separate clone of huggingface/lerobot (untracked here)
     └── src/lerobot/
         ├── robots/ur5e_follower/          # UR5eFollower + UR5eFollowerConfig  (added)
@@ -221,6 +229,88 @@ python teleop_main.py --no-gripper       # run without the gripper and pedal
 - The gripper works whether or not the UR5e is following, and `gripper.pos` (0 open, 1 closed) is part of the recorded `observation.state` and `action`.
 - The gripper is reached through the Robotiq URCap socket (port 63352) on the UR5e. If that port does not answer, `teleop_main.py` stops with an error (use `--no-gripper` to run without it). Check Installation -> URCaps -> Robotiq on the pendant.
 
+## Training (SmolVLA)
+
+Fine-tuning runs on a separate GPU machine (the Jetson only runs inference). Each bundle is self-contained: dataset, LeRobot source, training script and instructions.
+
+| Bundle | Contents | Notes |
+|---|---|---|
+| `remote_training/remote_training_bundle.tar.gz` (514 MB) | `ur5e_pitcher_snapshot_21ep` (grasp + pour demos), LeRobot source, `train_smolvla.sh` | tracked with **Git LFS** (GitHub rejects files over 100 MB) |
+| `remote_training_place/remote_training_place_bundle.tar.gz` (103 MB) | `ur5e_place_pitcher` (7 episodes), LeRobot source, `train_smolvla_place.sh` | gitignored; copy by USB/scp |
+
+```bash
+tar xzf remote_training_bundle.tar.gz && cd remote_training
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install torch torchvision && pip install -e "./lerobot[smolvla]"
+./train_smolvla.sh grasp      # or: pour   (env: STEPS=10000 BATCH=32 WORKERS=4)
+# place bundle: ./train_smolvla_place.sh
+```
+
+The scripts call `lerobot-train --policy.path=lerobot/smolvla_base` with the camera rename `overhead->camera1, wrist->camera2` and `--policy.empty_cameras=1`. Copy `outputs/<run>/checkpoints/last/pretrained_model` back into `deploy/<name>/model/`.
+
+Checkpoints in this repo (the `model.safetensors` weights are **gitignored**, ~900 MB each; the configs and processor files are tracked):
+
+| Folder | Trained on | Tasks |
+|---|---|---|
+| `deploy/ur5e_grasp_smolvla/` | grasp episodes 0-10, 20k steps, batch 32 | `grasp the clear pitcher` |
+| `deploy/ur5e_all_smolvla/` | 19 of the 21 episodes, 10k steps, batch 32, final loss 0.012 | `grasp the clear pitcher`, `pour water from the clear pitcher into the cup` |
+
+There is **no trained "place pitcher down" model yet**: the place dataset only has the bundle prepared (7 episodes, fewer than the 10 planned).
+
+## Running a policy on the robot
+
+### GPU inference in Docker
+
+On this Jetson the CUDA torch only works in a container (Python 3.12, torch 2.7, CUDA). `deploy/run_gpu.sh` runs the container with `--runtime nvidia --network host --privileged`, mounts the repo and `/dev`, reuses the pure-Python packages of the project `.venv`, and (when a display is available) forwards the X11 display so the camera window can open. One-time image build (adds libxcb, libgl, ffmpeg, v4l-utils, libsndfile on top of `dustynv/pytorch:2.7-r36.4.0-cu128-24.04`):
+
+```bash
+docker build -t ur5e-smolvla:gpu -f deploy/Dockerfile.gpu deploy/
+```
+
+`deploy/sitecustomize_gpu.py` (container only) makes `torch.compile` fall back to eager and defines `FlexKernelOptions`, which LeRobot 0.7.1 imports but torch 2.7 lacks. The default Docker bridge network does not work here (missing iptables raw table), hence `--network host`.
+
+### Commands
+
+```bash
+deploy/run_gpu.sh robot --dry-run --duration 10        # live inference, the arm never moves
+deploy/run_gpu.sh robot --duration 60 --home 4.880 -1.671 -1.962 3.629 0.175 -3.133   # grasp-only model
+# grasp, then hand off to the pour task of the combined model:
+MODEL=all THEN=all deploy/run_gpu.sh robot --task "grasp the clear pitcher" --duration 150 \
+    --home 4.880 -1.671 -1.962 3.629 0.175 -3.133
+deploy/run_gpu.sh offline                              # compare predictions with recorded actions (no robot)
+```
+
+`MODEL=grasp|all` picks the checkpoint (`all` needs `--task`), `THEN=all` hands off to that model's pour task after a confirmed grasp. **The UR5e moves: keep a hand on the e-stop and the workspace clear.** The script asks for confirmation (twice with `--home`: the slow `moveJ` and the start). Press `c` in an interactive terminal to close the gripper by hand; Ctrl-C stops the arm.
+
+Every run writes `deploy/runs/run_<time>.csv` (state, predicted gripper, actions, plus the close-trigger values per tick) and `deploy/runs/run_<time>_frames/` (wrist snapshots every 0.5 s), for tuning.
+
+### What the runner does (`deploy/ur5e_grasp_smolvla/run_smolvla_ur5e.py`)
+
+1. **Gripper opens first.** If the gripper is closed at the start it is opened (to `--gripper-open-pct`, default 40%) before the home move.
+2. **Smooth motion.** 3 flow-matching steps instead of 10 and bf16 (880 ms -> ~340 ms per chunk, difference ~0.003 rad). Chunks are planned in a background thread, time-aligned and cross-faded over `--blend 10` steps, so the arm no longer stops or jerks between chunks. Actions are clipped to a joint box (training range + `--box-margin`) and to `--max-step` per tick.
+3. **Close trigger (vision).** The policy hovers at the grasp pose without committing to close (few, diverse demos). The wrist camera finds the bean-filled pitcher body by colour; when its right edge is at x 255-335 (of 640) and it fills at least 11% of the image, the arm has settled (<0.06 rad over 1 s) and has travelled at least 0.58 rad from its start pose, for 0.5 s, the gripper closes. Settings: `--gap-x-min/--gap-x-max/--gap-min-area/--gap-min-travel/--gap-hold/--gap-settle`, off with `--no-vision-close`. The policy's own close (predicted gripper > `--grip-threshold` 0.4 for 3 ticks) and the `c` key also close.
+4. **Latched close.** Once closed it never re-opens (no recovery behaviour exists, so nothing is dropped or spilled).
+5. **Missed-grasp recovery (grasp phase only).** 1 s after closing, a measured gripper of 0.80 or more means it closed on nothing (closed on the handle it reads ~0.73): it re-opens, waits 3 s, and tries again, up to `--max-regrasp 5` times. Not active after the hand-off.
+6. **Hand-off to pour (`THEN=...`).** After the grasp has been held for 3 s the runner switches to the second checkpoint and task, without opening the gripper, and recomputes the joint safety box from that model's training range.
+7. **Pour assist.** The pour policy only rolls wrist_3 ~0.5 rad then hovers, whereas the demos roll 1.4-1.9 rad, hold 4-8 s and come back. When wrist_3 has stalled, the runner rolls it on to `--pour-w3-target` (-4.6 rad) at `--pour-rate` 0.25 rad/s, holds `--pour-hold` 5 s, returns it to its grasp angle and then holds still with the gripper closed. Off with `--no-pour-assist`.
+8. **Camera window.** An OpenCV window shows both cameras with the phase, gripper state and pour state (opened before the robot is touched; `--no-show` to disable).
+
+## Results and known limitations
+
+- **Grasp-only model, vision close:** grasps worked in several live runs (first close or after retries); the gripper holds at ~0.73 after a good grasp.
+- **Grasp -> pour hand-off:** in two live runs the grasp held, the hand-off fired, and the pour assist ran all the way through (roll on, hold, return, hold still). Whether water actually reached the cup has not been checked.
+- **The grasp is not reliable.** The same parameters gave a first-close grasp in some runs and missed (closed on nothing) several times in others; one run never reached the pour. The image check cannot see depth, so it sometimes fires before the fingers reach the handle. Travel >= 0.58 rad is the weakest threshold (good and bad closes were both at 0.58-0.60). The recovery covers many misses.
+- **The policy itself does not commit to a grasp** (the predicted gripper stays near 0 while hovering); closing comes from the vision trigger or the `c` key. More decisive demonstrations and retraining are the proper fix ("needs more training demonstrations").
+- The pour phase starts where the grasp model leaves the arm, which is outside the demos' distribution; the pour assist exists because the policy stalls there.
+- The pour finishes by holding the pitcher upright and still closed; nothing puts it down.
+- Things still open: a trained place-pitcher model, an arm-divergence guard, testing the remote bundles on the training laptop, pushing the git commits (this machine has no GitHub credentials).
+
+## Git notes
+
+- Files over 100 MB are rejected by GitHub: `remote_training/remote_training_bundle.tar.gz` is stored with **Git LFS** (`.gitattributes`); `git lfs install` before cloning/pushing.
+- Gitignored on purpose: `deploy/runs/`, `deploy/.gpu_site/` (generated shim), model weights (`deploy/ur5e_*_smolvla/model/model.safetensors`), `datasets_train/`, `remote_training_place/*.tar.gz`.
+- `lerobot/` is a separate clone; the added robot/teleoperator packages live in it.
+
 ## LeRobot Classes
 
 ```python
@@ -257,6 +347,11 @@ follower.send_action(leader.get_action())   # servoJ, clipped by max_relative_ta
 | No output when a script hangs | Run with `python -u` (unbuffered) |
 | `torch.cuda.is_available()` is False | Expected on Jetson with Python 3.12, see the Jetson note above |
 | pip 403 errors | Add trusted-host config (see SSL section above) |
+| `docker run` fails on the network (iptables raw) | Use `--network host` (`run_gpu.sh` already does) |
+| `ImportError ... libxcb / libsndfile` in the container | Rebuild the image from `deploy/Dockerfile.gpu` |
+| Camera window does not open | Check `$DISPLAY`; `run_gpu.sh` runs `xhost +SI:localuser:root`; use `--no-show` to run without it |
+| Gripper closes on nothing / keeps retrying | Pitcher not between the fingers yet; see "Results and known limitations", tune the `--gap-*` flags with the saved CSV and snapshots |
+| `git push` rejected (file > 100 MB) | Track the file with Git LFS, or keep it out of git |
 
 ## Dependencies
 
