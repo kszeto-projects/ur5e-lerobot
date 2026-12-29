@@ -49,4 +49,4 @@ def find_orbbec_color() -> str:
 
 
 def camera_paths() -> dict[str, str]:
-    return {"overhead": find_realsense_color(), "wrist": find_orbbec_color()}
+    return {"external": find_realsense_color(), "wrist": find_orbbec_color()}

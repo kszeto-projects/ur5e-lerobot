@@ -21,7 +21,7 @@ robot     Live control. Safety layers: start-pose check, joint-space box from th
     python inference/run_smolvla_ur5e.py robot \
         --checkpoint outputs/ur5e_grasp_smolvla/checkpoints/last/pretrained_model \
         --task "grasp the clear pitcher" \
-        --overhead opencv:0 --wrist opencv:2 --dry-run
+        --external opencv:0 --wrist opencv:2 --dry-run
 """
 
 from __future__ import annotations
@@ -54,7 +54,18 @@ from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 # Order of the state/action vectors in the dataset (and therefore in the policy).
 MOTOR_NAMES = ["shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3", "gripper"]
 STATE_KEY, IMG_PREFIX = "observation.state", "observation.images."
-CAMERAS = ("overhead", "wrist")  # robot camera names == dataset camera names; the checkpoint renames them
+CAMERAS = ("external", "wrist")  # robot camera names == dataset camera names; the checkpoint renames them
+# Datasets/checkpoints made before the camera was renamed call the external camera "overhead".
+LEGACY_CAMERA_NAMES = {"external": "overhead"}
+
+
+def checkpoint_camera_aliases(checkpoint: Path) -> dict[str, str]:
+    """Live camera name -> the name this checkpoint was trained with (its saved preprocessor renames that to camera1/2)."""
+    txt = (Path(checkpoint) / "policy_preprocessor.json").read_text()
+    if f"{IMG_PREFIX}external" in txt:
+        return {}
+    return dict(LEGACY_CAMERA_NAMES) if f"{IMG_PREFIX}overhead" in txt else {}
+
 
 log = logging.getLogger("smolvla_ur5e")
 
@@ -82,6 +93,7 @@ class PolicyRunner:
         stats = load_file(str(next(checkpoint.glob("policy_preprocessor_step_*_normalizer_processor.safetensors"))))
         self.state_min, self.state_max = stats[f"{STATE_KEY}.min"].numpy(), stats[f"{STATE_KEY}.max"].numpy()
         self.action_min, self.action_max = stats["action.min"].numpy(), stats["action.max"].numpy()
+        self.cam_alias = checkpoint_camera_aliases(Path(checkpoint))
         self.reset()
 
     def set_speed(self, num_steps: int | None, bf16: bool) -> None:
@@ -101,7 +113,7 @@ class PolicyRunner:
     def __call__(self, state: np.ndarray, images: dict[str, np.ndarray], task: str) -> tuple[np.ndarray, float]:
         """state: (7,) float32; images: name -> HxWx3 uint8 RGB. Returns ((7,) action, inference seconds)."""
         obs = {STATE_KEY: state.astype(np.float32)}
-        obs.update({IMG_PREFIX + k: v for k, v in images.items()})
+        obs.update({IMG_PREFIX + self.cam_alias.get(k, k): v for k, v in images.items()})
         t = time.perf_counter()
         action = predict_action(obs, self.policy, self.device, self.pre, self.post,
                                 use_amp=False, task=task, robot_type="ur5e_follower")
@@ -115,7 +127,7 @@ class PolicyRunner:
         from lerobot.policies import prepare_observation_for_inference
 
         obs = {STATE_KEY: state.astype(np.float32)}
-        obs.update({IMG_PREFIX + k: v for k, v in images.items()})
+        obs.update({IMG_PREFIX + self.cam_alias.get(k, k): v for k, v in images.items()})
         t = time.perf_counter()
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=getattr(self, "bf16", False)):
             batch = self.pre(prepare_observation_for_inference(obs, self.device, task, "ur5e_follower"))
@@ -179,7 +191,7 @@ def run_offline(args: argparse.Namespace) -> None:
         pred, true, lat = [], [], []
         for i in range(n):
             s = ds[i]
-            images = {c: (s[IMG_PREFIX + c] * 255).round().to(torch.uint8).permute(1, 2, 0).numpy() for c in CAMERAS}
+            images = {c: (s[IMG_PREFIX + (LEGACY_CAMERA_NAMES.get(c, c) if IMG_PREFIX + c not in s else c)] * 255).round().to(torch.uint8).permute(1, 2, 0).numpy() for c in CAMERAS}
             a, dt = runner(s[STATE_KEY].numpy(), images, args.task or s["task"])
             pred.append(a), true.append(s["action"].numpy()), lat.append(dt)
         pred, true, lat = np.stack(pred), np.stack(true), np.array(lat)
@@ -256,7 +268,7 @@ def run_robot(args: argparse.Namespace) -> None:
         gripper_open_pos=args.gripper_open_pct / 100.0,
         control_hz=args.fps,
         max_relative_target=args.max_step,
-        cameras={"overhead": camera_config(args.overhead, args.fps), "wrist": camera_config(args.wrist, args.fps)},
+        cameras={"external": camera_config(args.external, args.fps), "wrist": camera_config(args.wrist, args.fps)},
     ))
 
     stop = {"flag": False}
@@ -528,7 +540,7 @@ def main() -> None:
 
     rob = sub.add_parser("robot", parents=[common], help="run on the UR5e")
     rob.add_argument("--task", required=True, help='e.g. "grasp the clear pitcher" (must match training text)')
-    rob.add_argument("--overhead", required=True,
+    rob.add_argument("--external", "--overhead", dest="external", required=True,
                      help="realsense:<serial>[,exposure=N,gain=N,white_balance=N] or opencv:<index|path>")
     rob.add_argument("--wrist", required=True, help="opencv:<index|path> or realsense:<serial>")
     rob.add_argument("--ip", default="192.168.0.99")

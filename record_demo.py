@@ -3,7 +3,7 @@ LeRobotDataset recording of UR5e demonstrations. Used by teleop_main.py; also a 
 
 Each recorded frame holds what the UR5e did at one control step:
   observation.state                 6 joint angles (rad) [+ gripper if enabled]   <- UR5e, measured
-  observation.images.overhead/wrist RGB camera frames                              <- cameras
+  observation.images.external/wrist RGB camera frames                              <- cameras
   action                            the joint targets commanded to the UR5e (from the UR3e leader)
   task                              text description of the demonstration
 
@@ -141,7 +141,7 @@ def selftest() -> int:
     from lerobot.cameras.opencv import OpenCVCameraConfig
     from lerobot.robots.ur5e_follower import JOINT_NAMES, UR5eFollower, UR5eFollowerConfig
 
-    cams = {n: OpenCVCameraConfig(index_or_path=0, width=640, height=480, fps=30) for n in ("overhead", "wrist")}
+    cams = {n: OpenCVCameraConfig(index_or_path=0, width=640, height=480, fps=30) for n in ("external", "wrist")}
     robot = UR5eFollower(UR5eFollowerConfig(id="selftest", use_gripper=True, cameras=cams))  # not connected
     tmp = Path(tempfile.mkdtemp(prefix="ur5e_record_selftest_"))
     root = tmp / "dataset"
@@ -156,7 +156,7 @@ def selftest() -> int:
                 q = np.array([0.5, -1.5, 1.2, -1.3, 4.7, 0.0]) + 0.01 * i
                 obs = {f"{n}.pos": float(v) for n, v in zip(JOINT_NAMES, q)}
                 obs["gripper.pos"] = float(ep)  # 0 open / 1 closed
-                obs["overhead"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
+                obs["external"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
                 obs["wrist"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
                 action = {f"{n}.pos": float(v) + 0.02 for n, v in zip(JOINT_NAMES, q)}
                 action["gripper.pos"] = float(ep)
@@ -171,7 +171,7 @@ def selftest() -> int:
             q = np.array([0.5, -1.5, 1.2, -1.3, 4.7, 0.0]) + 0.01 * i
             obs = {f"{n}.pos": float(v) for n, v in zip(JOINT_NAMES, q)}
             obs["gripper.pos"] = 1.0
-            obs["overhead"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
+            obs["external"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
             obs["wrist"] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
             rec2.add_frame(obs, {**{f"{n}.pos": float(v) + 0.02 for n, v in zip(JOINT_NAMES, q)}, "gripper.pos": 1.0})
         rec2.save()
@@ -182,14 +182,14 @@ def selftest() -> int:
         print(f"\nRead back: {ds.num_episodes} episodes, {ds.num_frames} frames, fps={ds.fps}")
         print("features:", {k: v["shape"] for k, v in ds.features.items() if k.startswith(("observation", "action"))})
         item = ds[0]
-        for k in ("observation.state", "action", "observation.images.overhead", "observation.images.wrist"):
+        for k in ("observation.state", "action", "observation.images.external", "observation.images.wrist"):
             print(f"  {k}: shape={tuple(item[k].shape)} dtype={item[k].dtype}")
         checks = {
             "3 episodes (2 + 1 appended)": ds.num_episodes == n_episodes,
             "frame count": ds.num_frames == n_frames * n_episodes,
             "state has 7 values (6 joints + gripper)": tuple(item["observation.state"].shape) == (7,),
             "action has 7 values (6 joints + gripper)": tuple(item["action"].shape) == (7,),
-            "overhead image": tuple(item["observation.images.overhead"].shape) == (3, 480, 640),
+            "external image": tuple(item["observation.images.external"].shape) == (3, 480, 640),
             "wrist image": tuple(item["observation.images.wrist"].shape) == (3, 480, 640),
             "action recorded": abs(float(item["action"][0]) - 0.52) < 1e-4,
             "gripper in last episode": abs(float(ds[ds.num_frames - 1]["action"][6]) - 1.0) < 1e-4,

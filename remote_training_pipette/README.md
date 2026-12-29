@@ -23,11 +23,11 @@ The tarball is gitignored: copy it with USB/scp.
 4. Copy `outputs/<run>/checkpoints/last/pretrained_model` back to the robot PC as `deploy/ur5e_pipette_smolvla/model`.
 
 ## Choosing the starting point
-The scene (base position relative to the overhead camera) and the task differ from the pitcher models, so it is not
+The scene (base position relative to the external camera) and the task differ from the pitcher models, so it is not
 obvious which start is better. `both` trains the two with identical settings; compare them on the robot with the same
 number of trials. `checkpoint` keeps what the earlier model learned about the UR5e and the wrist camera; it will
 likely forget the pitcher tasks. After each run the script checks that the output model normalises with the NEW
 dataset's statistics (it prints OK or WARNING); if it warns, do not use that model on the robot.
 
-State/action are 7-dim (6 joints in rad + gripper 0=open..1=closed). Cameras: overhead -> camera1, wrist -> camera2
+State/action are 7-dim (6 joints in rad + gripper 0=open..1=closed). Cameras: external -> camera1, wrist -> camera2
 (third slot left empty), same as the pitcher models.

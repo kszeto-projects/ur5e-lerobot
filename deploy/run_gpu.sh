@@ -35,6 +35,6 @@ RUNNER="$ROOT/deploy/ur5e_grasp_smolvla"
 TASK_ARGS=(); [ "$MODEL" = grasp ] && TASK_ARGS=(--task "grasp the clear pitcher")
 # THEN=all: after the grasp is confirmed, hand off to that model's checkpoint (pour task by default)
 [ -n "${THEN:-}" ] && TASK_ARGS+=(--then-checkpoint "$ROOT/deploy/ur5e_${THEN}_smolvla/model")
-CAMS=$("$ROOT/.venv/bin/python" -c "from camera_paths import camera_paths as c;p=c();print(p['overhead'],p['wrist'])")
-set -- --overhead "opencv:${CAMS% *}" --wrist "opencv:${CAMS#* }" --gripper-open-pct 40 "${TASK_ARGS[@]}" "$@"
+CAMS=$("$ROOT/.venv/bin/python" -c "from camera_paths import camera_paths as c;p=c();print(p['external'],p['wrist'])")
+set -- --external "opencv:${CAMS% *}" --wrist "opencv:${CAMS#* }" --gripper-open-pct 40 "${TASK_ARGS[@]}" "$@"
 exec "${DOCKER[@]}" python3 "$RUNNER/run_smolvla_ur5e.py" "$MODE" --checkpoint "$CK/model" "$@"

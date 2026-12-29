@@ -24,7 +24,7 @@ train() {  # $1 = policy path, $2 = output name
   lerobot-train \
     --policy.path="$1" \
     --dataset.repo_id="local/ur5e_pipette" --dataset.root="$DATA" \
-    --rename_map='{"observation.images.overhead": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}' \
+    --rename_map='{"observation.images.external": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}' \
     --policy.empty_cameras=1 \
     --policy.device=cuda --policy.push_to_hub=false \
     --batch_size="$BATCH" --steps="$STEPS" --num_workers="$WORKERS" \

@@ -67,7 +67,7 @@ CAMERA_FOURCC = {"wrist": "MJPG"}
 
 def on_step(obs: dict, action: dict, following: bool, recorder: DemoRecorder) -> None:
     """Called once per control cycle with the follower's observation and the action (UR5e joint targets,
-    gripper 0-1) taken from the leader. `obs` holds '<joint>.pos' floats plus 'overhead' / 'wrist'
+    gripper 0-1) taken from the leader. `obs` holds '<joint>.pos' floats plus 'external' / 'wrist'
     (H, W, 3) uint8 RGB images. `action` is the clipped command actually sent while following.
 
     Records the frame while an episode is being recorded and the UR5e is following (so `action` is a

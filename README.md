@@ -10,7 +10,7 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 | Follower arm | Universal Robots UR5e, `192.168.0.99` |
 | Gripper | Robotiq 2F-85 on the UR5e (URCap socket, port 63352), controlled by a foot pedal while recording |
 | Pedal | Foot pedal on the UR3e Configurable Input 4 (CI4), read over RTDE |
-| Cameras | `overhead` Intel RealSense, `wrist` Orbbec Gemini 335Lg (both streamed through OpenCV/V4L2, MJPG) |
+| Cameras | `external` Intel RealSense (fixed mount), `wrist` Orbbec Gemini 335Lg (both streamed through OpenCV/V4L2, MJPG) |
 | Workstation | NVIDIA Jetson AGX Orin (JetPack 6, aarch64), Python 3.12; policy inference runs in a Docker container (see below) |
 
 ## What's Working
@@ -193,7 +193,7 @@ Notes:
 
 ## Recording Demonstrations (LeRobotDataset)
 
-`teleop_main.py` is the main script: UR3e leader, UR5e follower, live view of both cameras (`overhead` = RealSense, `wrist` = Orbbec), and recording through `record_demo.py` into a [LeRobotDataset](https://github.com/huggingface/lerobot).
+`teleop_main.py` is the main script: UR3e leader, UR5e follower, live view of both cameras (`external` = RealSense, `wrist` = Orbbec), and recording through `record_demo.py` into a [LeRobotDataset](https://github.com/huggingface/lerobot).
 
 ```bash
 python teleop_main.py                       # task "grasp the clear pitcher", dataset datasets/ur5e_grasp_pitcher
@@ -204,13 +204,17 @@ python teleop_main.py --dataset-name beans_v1 --dataset-root datasets   # an exi
 Keys: `SPACE` freedrive (then `y` to follow), `R` start recording, `S` stop and save, `D` discard, `V` camera window, `E` toggle follow, `Q` quit.
 
 - Recording only works while the UR5e is following the UR3e, so every recorded `action` was really sent to the arm.
-- Per frame (30 Hz): `observation.state` (6 UR5e joint angles, rad), `observation.images.overhead`, `observation.images.wrist` (480×640 RGB, stored as MP4), `action` (the 6 joint targets sent to the UR5e) and the `task` text.
+- Per frame (30 Hz): `observation.state` (6 UR5e joint angles, rad), `observation.images.external`, `observation.images.wrist` (480×640 RGB, stored as MP4), `action` (the 6 joint targets sent to the UR5e) and the `task` text.
 - Saving an episode encodes the video and takes roughly as long as the episode itself (5 s of video took 5 s), so the UR5e pauses briefly while it saves.
 - Quit with an unsaved episode and it is discarded: press `S` first.
 - Check the recorder without any robot: `python record_demo.py --selftest`.
 - Camera note: both cameras share one USB 2.0 bus, so the wrist camera streams MJPG (uncompressed it stalls after a few seconds).
 
 Extra packages for recording: `uv pip install datasets pandas pyarrow av jsonlines` (do not install `lerobot[dataset]`: it pulls in `opencv-python-headless`, which breaks the camera window).
+
+### Camera names
+
+The fixed camera is called **`external`** (it was `overhead` when only the top-down view existed). New recordings, `camera_paths.py`, `teleop_main.py`, `record_demo.py`, the launcher (`--external`) and the pipette training bundle all use `external`. The **existing pitcher datasets and checkpoints keep `overhead`** (it is baked into their saved features and preprocessor), so: the runner automatically maps the live `external` camera to whichever name the loaded checkpoint was trained with (`--overhead` still works as an alias of `--external`), and `record_demo.py` refuses to append `external` episodes to an old `overhead` dataset (use a new `--dataset-name`).
 
 ## Foot Pedal -> Gripper
 
@@ -248,7 +252,7 @@ pip install torch torchvision && pip install -e "./lerobot[smolvla]"
 # place bundle: ./train_smolvla_place.sh
 ```
 
-The scripts call `lerobot-train --policy.path=lerobot/smolvla_base` with the camera rename `overhead->camera1, wrist->camera2` and `--policy.empty_cameras=1`. Copy `outputs/<run>/checkpoints/last/pretrained_model` back into `deploy/<name>/model/`.
+The scripts call `lerobot-train --policy.path=lerobot/smolvla_base` with the camera rename `overhead->camera1, wrist->camera2` (the pitcher datasets/models; the pipette bundle uses `external->camera1`) and `--policy.empty_cameras=1`. Copy `outputs/<run>/checkpoints/last/pretrained_model` back into `deploy/<name>/model/`.
 
 Checkpoints in this repo (the `model.safetensors` weights are **gitignored**, ~900 MB each; the configs and processor files are tracked):
 
