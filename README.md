@@ -44,13 +44,15 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 │   ├── ur5e_grasp_smolvla/        # grasp-only checkpoint + THE runner script (run_smolvla_ur5e.py)
 │   ├── ur5e_all_smolvla/          # grasp+pour checkpoint (weights are gitignored)
 │   └── runs/                      # per-run CSV traces + wrist snapshots (gitignored)
-└── lerobot/                 # separate clone of huggingface/lerobot (untracked here)
-    └── src/lerobot/
-        ├── robots/ur5e_follower/          # UR5eFollower + UR5eFollowerConfig  (added)
-        └── teleoperators/ur3e_leader/     # UR3eLeader + UR3eLeaderConfig      (added)
+├── lerobot_patches/         # OUR LeRobot integration (tracked): the source of truth
+│   ├── apply.sh                   # clones upstream lerobot (pinned commit) into ./lerobot and applies everything below
+│   ├── src/lerobot/robots/ur5e_follower/        # UR5eFollower + UR5eFollowerConfig
+│   ├── src/lerobot/teleoperators/ur3e_leader/   # UR3eLeader + UR3eLeaderConfig
+│   └── patches/                   # 2 small patches registering them in robots/utils.py and teleoperators/utils.py
+└── lerobot/                 # upstream huggingface/lerobot clone, created by lerobot_patches/apply.sh (gitignored)
 ```
 
-The two added packages are registered in `robots/utils.py` (`ur5e_follower`) and `teleoperators/utils.py` (`ur3e_leader`) so `make_robot_from_config` / `make_teleoperator_from_config` resolve them. `lerobot/` is a separate clone and is not tracked in this repo, so if you re-clone it, copy those two packages and the two small `utils.py` branches over.
+The two added packages are registered in `robots/utils.py` (`ur5e_follower`) and `teleoperators/utils.py` (`ur3e_leader`) so `make_robot_from_config` / `make_teleoperator_from_config` resolve them. **They live in `lerobot_patches/`, which is tracked in this repo; `lerobot/` itself is not tracked** (it is an upstream clone, gitignored). `lerobot_patches/apply.sh` clones upstream at the pinned commit (`83a9ac3`, LeRobot 0.7.1), copies the two packages in and applies the two patches; it is safe to re-run. **Edit the code in `lerobot_patches/src/`, not in `lerobot/`**, then re-run `apply.sh` (it overwrites the copies in `lerobot/`).
 
 ## Setup
 
@@ -113,7 +115,7 @@ On aarch64 there may be no prebuilt wheel, so pip compiles it from source (a few
 LeRobot and the remaining dependencies:
 
 ```bash
-git clone https://github.com/huggingface/lerobot.git
+lerobot_patches/apply.sh          # clones upstream lerobot into ./lerobot and adds the UR5e/UR3e classes
 uv pip install -e lerobot --no-deps
 uv pip install "numpy>=2.0.0,<2.3.0" "opencv-python>=4.9.0,<4.14.0" \
     pillow einops draccus huggingface-hub filelock fsspec requests \
@@ -309,7 +311,7 @@ Every run writes `deploy/runs/run_<time>.csv` (state, predicted gripper, actions
 
 - Files over 100 MB are rejected by GitHub: `remote_training/remote_training_bundle.tar.gz` is stored with **Git LFS** (`.gitattributes`); `git lfs install` before cloning/pushing.
 - Gitignored on purpose: `deploy/runs/`, `deploy/.gpu_site/` (generated shim), model weights (`deploy/ur5e_*_smolvla/model/model.safetensors`), `datasets_train/`, `remote_training_place/*.tar.gz`.
-- `lerobot/` is a separate clone; the added robot/teleoperator packages live in it.
+- `lerobot/` is an upstream clone and is gitignored (it was previously a dangling submodule link). Our UR5e/UR3e code is tracked in `lerobot_patches/`; run `lerobot_patches/apply.sh` after cloning this repo.
 
 ## LeRobot Classes
 

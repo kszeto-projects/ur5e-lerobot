@@ -1,0 +1,15 @@
+diff --git a/src/lerobot/teleoperators/utils.py b/src/lerobot/teleoperators/utils.py
+index 5cc81e7..dd2d010 100644
+--- a/src/lerobot/teleoperators/utils.py
++++ b/src/lerobot/teleoperators/utils.py
+@@ -71,6 +71,10 @@ def make_teleoperator_from_config(
+         from .omx_leader import OmxLeader
+ 
+         return OmxLeader(config)
++    elif config.type == "ur3e_leader":
++        from .ur3e_leader import UR3eLeader
++
++        return UR3eLeader(config)
+     elif config.type == "so100_leader":
+         from .so_leader import SO100Leader
+ 

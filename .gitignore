@@ -64,3 +64,6 @@ deploy/ur5e_*_smolvla/model/model.safetensors
 deploy/.gpu_site/
 deploy/runs/
 remote_training_pipette/*.tar.gz
+
+# upstream LeRobot clone, recreated by lerobot_patches/apply.sh
+/lerobot/
