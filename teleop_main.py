@@ -84,20 +84,22 @@ _window_ready = False
 
 
 def show_cameras(obs: dict, camera_names: list[str]) -> None:
+    """Show the cameras stacked vertically (one small window, 480x360 per camera)."""
     global _window_ready
-    if not _window_ready:
-        # Fixed 1280x480 window. The desktop may open it behind the editor / terminal: find it with
-        # Alt+Tab / the Activities overview ("cameras (V to hide)").
-        cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
-        cv2.resizeWindow(WINDOW, 1280, 480)
-        _window_ready = True
     frames = []
     for name in camera_names:
         img = cv2.cvtColor(obs[name], cv2.COLOR_RGB2BGR)  # LeRobot cameras return RGB; OpenCV shows BGR
+        img = cv2.resize(img, (480, 360))
         cv2.putText(img, name, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
         frames.append(img)
+    if frames and not _window_ready:
+        # 480 wide, 360 high per camera. The desktop may open it behind the editor / terminal: find it with
+        # Alt+Tab / the Activities overview ("cameras (V to hide)").
+        cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+        cv2.resizeWindow(WINDOW, 480, 360 * len(frames))
+        _window_ready = True
     if frames:
-        cv2.imshow(WINDOW, np.hstack(frames))
+        cv2.imshow(WINDOW, np.vstack(frames))
     cv2.waitKey(1)
 
 

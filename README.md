@@ -1,6 +1,6 @@
 # UR3e / UR5e + LeRobot
 
-Integration of Universal Robots arms with [LeRobot](https://github.com/huggingface/lerobot): a **UR3e leader** (hand-guided in freedrive) and a **UR5e follower** that mirrors its joint angles, with a Robotiq 2F-85 gripper (foot pedal) and two cameras on the follower. The setup is used to **record demonstrations**, **fine-tune [SmolVLA](https://huggingface.co/lerobot/smolvla_base)**, and **run the trained policy live** on the UR5e (task: grasp a clear measuring pitcher, then pour it into a cup).
+Integration of Universal Robots arms with [LeRobot](https://github.com/huggingface/lerobot): a **UR3e leader** (hand-guided in freedrive) and a **UR5e follower** that mirrors its joint angles, with a Robotiq 2F-85 gripper (foot pedal) and up to three cameras (`side`, `front`, and `wrist` on the follower). The setup is used to **record demonstrations**, **fine-tune [SmolVLA](https://huggingface.co/lerobot/smolvla_base)**, and **run the trained policy live** on the UR5e (task: grasp a clear measuring pitcher, then pour it into a cup).
 
 ## Hardware
 
@@ -17,9 +17,80 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 
 - RTDE connection to both arms (`test_connection.py ur3|ur5`), UR3 freedrive with the UR5 mirroring it (`teleop_freedrive.py`, `teleop_main.py`).
 - `UR5eFollower` (LeRobot `Robot`) and `UR3eLeader` (LeRobot `Teleoperator`) classes, Robotiq gripper control, foot-pedal gripper, two cameras.
-- Demonstration recording to LeRobot datasets (`teleop_main.py`): 21 grasp+pour episodes and 7 "place pitcher down" episodes so far.
+- Demonstration recording to LeRobot datasets (`teleop_main.py`): 21 grasp+pour episodes, 7 "place pitcher down" episodes and the marker-insert episodes (24 so far, more being added).
 - SmolVLA fine-tuning (done on a separate GPU machine from the remote training bundles) and **live policy runs on the UR5e** from the Jetson GPU via Docker.
 - Live run: the arm opens the gripper, homes, approaches the pitcher, closes on the handle, hands off from the grasp model to the pour task and pours, with a live camera window. **It works in some runs and not others; see [Results and known limitations](#results-and-known-limitations).**
+
+## Quick Start (day-to-day commands)
+
+Run everything from the repo root with the project environment (`source .venv/bin/activate`).
+
+**Before you touch the robot:** both pendants in *Remote Control* with no program running, both e-stops in reach, the workspace clear, the foot pedal released, and the cameras plugged in. Check the cameras with `python test_camera_names.py` (finds `side`, `wrist`, `front`) or `python test_cameras.py` (saves one frame per camera).
+
+### Record marker demonstrations
+
+Two commands, one per container the marker starts in. Each run records one task text, and new episodes are appended to the same dataset (`datasets/ur5e_marker_insert_v2`, which already holds the 24 older episodes, trimmed). Quit (`Q`) and restart with the other command to switch container. The text must match the container the marker is in, and the marker goes back into that same container.
+
+```bash
+# marker starts in the SQUARE BIN
+python teleop_main.py --gripper-open-pct 60 --dataset-name ur5e_marker_insert_v2 \
+  --task "pick up the marker from the square bin, insert it into the small hole, then place it back in the square bin"
+
+# marker starts in the ROUND CONTAINER
+python teleop_main.py --gripper-open-pct 60 --dataset-name ur5e_marker_insert_v2 \
+  --task "pick up the marker from the round container, insert it into the small hole, then place it back in the round container"
+```
+
+Keys: `SPACE` then `y` (UR3e freedrive and the UR5e follows), `R` start recording, `S` save, `D` discard, `G` gripper, `V` camera window, `Q` quit. Press the pedal to close the gripper on the marker and again to open it.
+
+Per episode: reach the marker, close the gripper, insert it into the small hole **while still holding it**, withdraw, lower it back into its container, open the gripper, then `S`. Tips:
+- **Use `--gripper-open-pct 60`**, which matches how the runner opens the gripper (see [Recording](#recording-demonstrations-lerobotdataset)).
+- The still start is trimmed automatically, so press `R` and start moving. Aim for smooth, steady episodes of 30-45 s.
+- Vary what changes between episodes: split the episodes about half and half between the two containers, move the containers and the hole fixture a few cm, change the marker's lean and depth, and start from slightly different arm poses. Keep the cameras, the gripper opening and the task wording fixed. Include 2-3 episodes with a missed grasp followed by a regrasp, and keep 3-4 setups for the live test.
+- A camera that freezes shows `STALLED: <camera>` in the status line: discard that episode (`D`).
+- Count what is recorded: `python -c "import json;i=json.load(open('datasets/ur5e_marker_insert_v2/meta/info.json'));print(i['total_episodes'],'episodes',i['total_frames'],'frames')"`
+
+### Train (on a separate GPU machine)
+
+```bash
+remote_training_pipette/make_bundle.sh datasets/ur5e_marker_insert_v2 deploy/ur5e_marker_smolvla/model   # tarball, gitignored
+# copy remote_training_pipette_bundle.tar.gz and remote_training_pipette/README_REMOTE_TRAINING.md to the GPU machine
+# there:  ./train_smolvla_pipette.sh base | checkpoint | both
+```
+
+`train_smolvla_pipette.sh` currently maps `side -> camera1` and `wrist -> camera2` and leaves the third slot empty; training with `front -> camera3` is not wired in yet. Copy the result (`outputs/<run>/checkpoints/last/pretrained_model`) into `deploy/<name>/model/`. To trim the idle start off an existing dataset: `python remote_training_pipette/convert_trim_dataset.py SRC DST`.
+
+### Run a model on the robot
+
+```bash
+# dry run: live inference, the arm never moves
+MODEL=marker deploy/run_gpu.sh robot --dry-run --duration 20 --no-vision-close --grip-release-sec 0.5 \
+  --task "pick up the marker from the black container, insert it into the small hole, then place it back in the container"
+# live run (asks for confirmation; hand on the e-stop)
+MODEL=marker deploy/run_gpu.sh robot --duration 90 --home 5.287 -0.736 -2.077 4.386 1.570 0.583 --no-vision-close --grip-release-sec 0.5 \
+  --task "pick up the marker from the black container, insert it into the small hole, then place it back in the container"
+```
+
+`--task` must match the text the model was trained with (the first marker model: the "black container" wording above; a model trained on the two container texts: the matching container text). `--home` moves to the demos' average start pose first. The pitcher commands are under [Running a policy on the robot](#running-a-policy-on-the-robot). Press `c` to close the gripper by hand, Ctrl-C stops the arm, and the e-stop always wins. Each run writes `deploy/runs/run_<time>.csv` (and wrist snapshots).
+
+### Tests (no robot needed unless noted)
+
+| Command | Checks |
+|---|---|
+| `python test_camera_names.py` | camera names everywhere, `camera_paths()`, old-checkpoint aliases, the recorder self-test |
+| `python record_demo.py --selftest` | recording, appending, idle trimming and the stalled-camera guard on synthetic data |
+| `python test_camera_bad_frame.py` | a corrupt camera frame is skipped, not fatal |
+| `python test_cameras.py`, `python test_camera_stream.py --camera both` | real cameras: formats, fps, live view |
+| `python test_connection.py ur3` / `ur5`, `python test_pedal.py` | arm and pedal connections (robot on) |
+
+### Good to know
+
+- **Camera USB ports:** the two RealSense cameras look identical, so `camera_paths.py` finds them by USB port (`side` = port 3.1, `front` = port 4.1). If you move a camera to another port, update `REALSENSE_PORTS` there (`ls -l /dev/v4l/by-path` shows the ports). Both RealSenses currently link at USB 2 speed (480 Mb/s) and still stream three cameras at 30 fps without drops; `lsusb -t` shows the link speeds.
+- **Only one program can open a camera:** close other viewers before `teleop_main.py` or a policy run.
+- **The wrist camera drops a corrupt frame every few seconds.** That is ignored (the camera thread skips it); only a camera that stops changing is flagged.
+- **Data is not in git:** `datasets/`, model weights, the tarballs and `deploy/runs/` are gitignored. Copy bundles by USB/scp; `lerobot/` is recreated with `lerobot_patches/apply.sh`.
+- **Gripper:** `--gripper-open-pct` means opposite things in `teleop_main.py` and the runner (see [Recording](#recording-demonstrations-lerobotdataset)); record marker demos with 60 so they match `run_gpu.sh`.
+- Troubleshooting is at the end of this file.
 
 ## Repository Structure
 
@@ -33,16 +104,20 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 ├── test_*.py, scan_modbus.py  # connection / pedal / camera / gripper / adapter tests
 ├── datasets/                # recorded LeRobot datasets
 │   ├── ur5e_grasp_pitcher/  #   21 episodes: grasp (and pour) the clear pitcher
-│   └── ur5e_place_pitcher/  #   7 episodes (5,201 frames): "place the clear pitcher down"
+│   ├── ur5e_place_pitcher/  #   7 episodes (5,201 frames): "place the clear pitcher down"
+│   ├── ur5e_marker_insert/  #   24 marker pick / insert / put-back episodes (cameras: external, wrist)
+│   └── ur5e_marker_insert_v2/ # the same, idle starts trimmed, cameras side/wrist/front; new episodes are appended here
 ├── datasets_train/          # frozen training snapshot (ur5e_pitcher_snapshot_21ep), gitignored
 ├── remote_training/         # bundle for training on another machine (grasp+pour, Git LFS tarball)
 ├── remote_training_place/   # bundle for the place-pitcher dataset (gitignored tarball, README, train script)
+├── remote_training_pipette/ # marker/pipette training: make_bundle.sh, train_smolvla_pipette.sh, convert_trim_dataset.py, READMEs, handover
 ├── deploy/                  # running trained policies on the robot (see "Running a policy")
 │   ├── run_gpu.sh                 # launcher: Docker (CUDA torch) + the project .venv
 │   ├── Dockerfile.gpu             # dustynv/pytorch image + camera/audio libs
 │   ├── sitecustomize_gpu.py       # shims for torch 2.7 vs LeRobot 0.7.1 (container only)
 │   ├── ur5e_grasp_smolvla/        # grasp-only checkpoint + THE runner script (run_smolvla_ur5e.py)
 │   ├── ur5e_all_smolvla/          # grasp+pour checkpoint (weights are gitignored)
+│   ├── ur5e_marker_smolvla/       # marker checkpoint trained on ur5e_marker_insert (docs: RUN_ON_ROBOT.md)
 │   └── runs/                      # per-run CSV traces + wrist snapshots (gitignored)
 ├── lerobot_patches/         # OUR LeRobot integration (tracked): the source of truth
 │   ├── apply.sh                   # clones upstream lerobot (pinned commit) into ./lerobot and applies everything below
