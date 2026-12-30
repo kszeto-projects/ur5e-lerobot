@@ -399,6 +399,10 @@ MODEL=marker deploy/run_gpu.sh robot --dry-run --duration 20 --no-vision-close -
 - The pour finishes by holding the pitcher upright and still closed; nothing puts it down.
 - Things still open: a trained place-pitcher model, an arm-divergence guard, testing the remote bundles on the training laptop, pushing the git commits (this machine has no GitHub credentials).
 
+### Possible improvement: a better leader arm
+
+The UR3e leader is hard to demonstrate with: it has to be hand-guided in freedrive, which introduces jerk, and recording needs **two hands plus a foot pedal** (one hand guides the arm, the other keeps the freedrive enabled, and the pedal closes the gripper). That makes the demonstrations slower and less smooth than they could be (the marker episodes ran 70-80 s at first). A good next step is to replace it with a **GELLO-style leader arm built for the UR5e**: a lightweight arm with the same joint layout as the follower, which maps joint-for-joint, can be moved with one hand and carries its own gripper trigger, so the foot pedal and the freedrive mode would no longer be needed. It would need a new leader class (similar to `UR3eLeader` in `lerobot_patches/`) that reads the leader's joint encoders, and the recorder and policy code would stay the same.
+
 ## Git notes
 
 - Files over 100 MB are rejected by GitHub: `remote_training/remote_training_bundle.tar.gz` is stored with **Git LFS** (`.gitattributes`); `git lfs install` before cloning/pushing.
