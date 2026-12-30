@@ -50,6 +50,17 @@ python teleop_main.py --gripper-open-pct 60 --dataset-name my_dataset \
   --task "pick up the pipette" --next-task "dispense" --next-task "place the pipette"
 ```
 
+Example for the marker as three steps (a controller later passes the matching text for each step; keep it in its own dataset, separate from whole-task episodes):
+
+```bash
+python teleop_main.py --gripper-open-pct 60 --dataset-name ur5e_marker_steps_v1 \
+  --task "pick up the marker from the round container" \
+  --next-task "insert the marker into the small hole" \
+  --next-task "place the marker back in the round container"
+```
+
+Press `C` once the marker is gripped and lifted clear, and again once it is inserted and withdrawn; do not open or close the gripper at a cut. A test recording gave 3 episodes (678 / 519 / 602 frames) with the right text each and the gripper holding 0.63 across both cuts. Quit with `Q` so the dataset is finalised.
+
 `C` cuts the recording at that point with no pause; the following frames get the next text. A `C` after the last text, or right after a cut (empty part), is ignored. `S` saves every part as its own episode; `D` discards all parts. The status line shows the part, e.g. `REC 2/3`. The idle-start trim applies only to the first part.
 
 Per episode: reach the marker, close the gripper, insert it into the small hole **while still holding it**, withdraw, lower it back into its container, open the gripper, then `S`. Tips:
