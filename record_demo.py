@@ -69,11 +69,15 @@ class DemoRecorder:
 
     def __init__(self, robot, root: Path, fps: int = 30, task: str = "teleoperation demo", use_videos: bool = True,
                  repo_id: str = "local/ur5e_demo", trim_idle: bool = True, idle_thresh: float = IDLE_THRESH,
-                 preroll_sec: float = PREROLL_SEC):
+                 preroll_sec: float = PREROLL_SEC, tasks: list[str] | None = None):
         self.robot = robot  # only its observation_features / action_features / robot_type are used
         self.root = Path(root)
         self.fps = fps
-        self.task = task
+        # One task text per part of a recording: `cut()` (the C key) ends the current part and moves on to the next text.
+        self.tasks = list(tasks) if tasks else [task]
+        self.task = self.tasks[0]  # text of the part being recorded
+        self.task_index = 0
+        self.pending: list[dict] = []  # finished parts waiting for save(): {"buf", "task", "frames"}
         self.use_videos = use_videos
         self.repo_id = repo_id
         self.dataset: LeRobotDataset | None = None
@@ -128,10 +132,58 @@ class DemoRecorder:
             print(f"[REC] Dataset: {self.root}")
         self.recording = True
         self.frames = 0
+        self.pending, self.task_index, self.task = [], 0, self.tasks[0]
         self._preroll.clear()
         self._first_action, self._moved, self.trimmed = None, False, 0
         self.stall_ticks = {}
-        print(f"[REC] Episode {self.episodes} started")
+        parts = f" (up to {len(self.tasks)} parts, C cuts to the next task)" if len(self.tasks) > 1 else ""
+        print(f"[REC] Episode {self.episodes} started{parts}")
+
+    @property
+    def part_label(self) -> str:
+        """'2/3 ' while recording a multi-task episode, else ''. For the status line."""
+        return f"{self.task_index + 1}/{len(self.tasks)} " if len(self.tasks) > 1 else ""
+
+    def cut(self) -> bool:
+        """End the current part here and continue recording as the next task (a separate episode in the dataset).
+
+        Nothing is encoded now, so the arm never pauses: the finished part is only set aside (its frames are already
+        temp images on disk) and is written together with the rest when save() is called. Ignored when already on the
+        last task or when the current part has no frames yet.
+        """
+        if not self.recording:
+            print("[CUT] Not recording")
+            return False
+        if self.task_index >= len(self.tasks) - 1:
+            print(f"\n[CUT] ignored: already on the last task ({self.task_index + 1}/{len(self.tasks)})")
+            return False
+        if self.frames == 0:
+            print("\n[CUT] ignored: nothing recorded in this part yet")
+            return False
+        # NOTE: uses LeRobot internals (writer.episode_buffer, _create_episode_buffer); LeRobot is pinned by
+        # lerobot_patches/apply.sh. A buffer's episode_index must equal meta.total_episodes when it is saved, and the
+        # parts are saved in order, so part k gets index (episodes in the dataset + k).
+        w = self.dataset.writer
+        self.pending.append({"buf": w.episode_buffer, "task": self.task, "frames": self.frames})
+        w.episode_buffer = w._create_episode_buffer(episode_index=self.dataset.meta.total_episodes + len(self.pending))
+        self.task_index += 1
+        self.task = self.tasks[self.task_index]
+        self.frames = 0
+        self._moved = True  # the leader is already moving: no idle trimming for the later parts
+        print(f"\n[CUT] part {self.task_index + 1}/{len(self.tasks)}: {self.task}")
+        return True
+
+    def _drop_pending(self) -> None:
+        """Delete the temp images of the parts that were cut off but not saved."""
+        if not self.pending:
+            return
+        w = self.dataset.writer
+        w._wait_image_writer()
+        for part in self.pending:
+            idx = int(part["buf"]["episode_index"])
+            for key in self.dataset.meta.camera_keys:
+                shutil.rmtree(w._get_image_file_dir(idx, key), ignore_errors=True)
+        self.pending = []
 
     def check_cameras(self, obs: dict) -> list[str]:
         """Call once per control cycle (recording or not): returns the cameras that are repeating frames, and counts
@@ -182,20 +234,28 @@ class DemoRecorder:
             print("[SAVE] Not recording")
             return False
         self.recording = False
-        if self.frames == 0:
+        if self.frames == 0 and not self.pending:
             print("[SAVE] Nothing recorded (the UR5e must be following, and the leader must move). Episode discarded.")
             self._preroll.clear()
             self.dataset.clear_episode_buffer()
             return False
-        n = self.frames
         for name, ticks in self.stall_ticks.items():
             print(f"\n[WARN] camera '{name}' repeated the same frame for {ticks / self.fps:.1f}s of this episode "
                   "(stalled stream). Consider discarding it (D) next time.")
-        print(f"\n[SAVE] Saving episode {self.episodes} ({n} frames, {n / self.fps:.1f}s)...")
         t0 = time.time()
-        self.dataset.save_episode()
-        self.episodes += 1
-        print(f"[SAVED] Episode {self.episodes - 1} in {time.time() - t0:.1f}s")
+        for part in self.pending:  # parts cut off earlier, in order; each becomes its own episode
+            print(f"\n[SAVE] Saving episode {self.episodes} ({part['frames']} frames, {part['frames'] / self.fps:.1f}s): {part['task']}")
+            self.dataset.save_episode(episode_data=part["buf"])
+            self.episodes += 1
+        self.pending = []
+        if self.frames:
+            print(f"\n[SAVE] Saving episode {self.episodes} ({self.frames} frames, {self.frames / self.fps:.1f}s)...")
+            self.dataset.save_episode()
+            self.episodes += 1
+        else:  # cut was pressed and nothing followed it: the live buffer is empty
+            print(f"\n[SAVE] The last part ('{self.task}') has no frames and was skipped.")
+            self.dataset.clear_episode_buffer()
+        print(f"[SAVED] Episode(s) up to {self.episodes - 1} in {time.time() - t0:.1f}s")
         return True
 
     def discard(self) -> None:
@@ -203,15 +263,19 @@ class DemoRecorder:
             print("[DISCARD] Not recording")
             return
         self.recording = False
-        n, self.frames = self.frames, 0
+        n = self.frames + sum(p["frames"] for p in self.pending)
+        parts = len(self.pending) + 1
+        self.frames = 0
+        self._drop_pending()
         self.dataset.clear_episode_buffer()
-        print(f"[DISCARDED] Episode ({n} frames)")
+        print(f"[DISCARDED] Episode ({n} frames{f', {parts} parts' if parts > 1 else ''})")
 
     def finalize(self) -> None:
         """Flush and close the dataset. Must be called once at the end or the dataset is invalid."""
         if self.recording:
             print(f"[REC] Unsaved episode with {self.frames} frames discarded (press S to save before quitting)")
             self.recording = False
+            self._drop_pending()
             self.dataset.clear_episode_buffer()
         if self.dataset is not None:
             self.dataset.finalize()
@@ -284,6 +348,55 @@ def selftest() -> int:
         trim_ok = (n_kept == 49 and n_trimmed == 51 and ds3.num_frames == 49 and abs(first_a[0] - 0.5) < 1e-4
                    and motion_start(np.array(actions_all)) == 51)
 
+        # cut (C key): one recording -> separate episodes, one task text per part
+        def feed(r, n, start, idle=0, jump=0.05):
+            for i in range(start, start + n):
+                q = idle_q + (jump + 0.01 * (i - idle) if i >= idle else 0.0)
+                o = {f"{k}.pos": float(v) for k, v in zip(JOINT_NAMES, idle_q)}
+                o["gripper.pos"] = 0.0
+                for cam in ("side", "wrist", "front"):
+                    o[cam] = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
+                r.add_frame(o, {**{f"{k}.pos": float(v) for k, v in zip(JOINT_NAMES, q)}, "gripper.pos": 0.0})
+
+        rec4 = DemoRecorder(robot, tmp / "cut", fps=30, task="A", tasks=["A", "B", "C"], repo_id="local/ur5e_cut_selftest")
+        rec4.start()
+        cut_checks = {"cut before the first frame is ignored": rec4.cut() is False}
+        feed(rec4, 60, 0, idle=40)  # 40 idle frames (only the last 9 are kept), then 20 moving: 29 frames in part A
+        cut_checks["first cut works"] = rec4.cut() is True
+        cut_checks["a cut right after it (empty part) is ignored"] = rec4.cut() is False
+        feed(rec4, 30, 60)  # part B: 30 frames, no idle trimming
+        cut_checks["second cut works"] = rec4.cut() is True
+        feed(rec4, 20, 90)  # part C: 20 frames
+        cut_checks["a cut after the last task is ignored"] = rec4.cut() is False
+        rec4.save()
+        rec4.finalize()
+        ds4 = LeRobotDataset("local/ur5e_cut_selftest", root=tmp / "cut")
+        lens = [int(x) for x in ds4.meta.episodes["length"]]
+        tasks4 = [ds4.meta.tasks.index[int(ds4[int(ds4.meta.episodes["dataset_from_index"][e])]["task_index"])] for e in range(ds4.num_episodes)]
+        cut_checks["3 episodes with 29 / 30 / 20 frames"] = lens == [29, 30, 20]
+        cut_checks["one task text per episode"] = tasks4 == ["A", "B", "C"]
+        cut_checks["all three cameras in the last part"] = tuple(ds4[ds4.num_frames - 1]["observation.images.front"].shape) == (3, 480, 640)
+        # discard after a cut drops every part and leaves no temp images
+        rec5 = DemoRecorder(robot, tmp / "cut", fps=30, task="A", tasks=["A", "B"], repo_id="local/ur5e_cut_selftest")
+        rec5.start()
+        feed(rec5, 20, 0)
+        rec5.cut()
+        feed(rec5, 20, 20)
+        rec5.discard()
+        rec5.finalize()
+        ds5 = LeRobotDataset("local/ur5e_cut_selftest", root=tmp / "cut")
+        left = list((tmp / "cut" / "images").rglob("*.png")) if (tmp / "cut" / "images").exists() else []
+        cut_checks["discard after a cut: no new episode"] = ds5.num_episodes == 3
+        cut_checks["discard after a cut: no leftover temp images"] = not left
+        # S right after a cut: the part before it is saved, the empty last part skipped
+        rec6 = DemoRecorder(robot, tmp / "cut", fps=30, task="A", tasks=["A", "B"], repo_id="local/ur5e_cut_selftest")
+        rec6.start()
+        feed(rec6, 25, 0)
+        rec6.cut()
+        rec6.save()
+        rec6.finalize()
+        cut_checks["save right after a cut keeps the first part only"] = LeRobotDataset("local/ur5e_cut_selftest", root=tmp / "cut").num_episodes == 4
+
         # stalled-camera guard: a camera that repeats one frame is flagged after 0.5 s, a live one never is
         guard = StaleFrameGuard(fps=30, max_repeat_s=0.5)
         live = rng.integers(0, 255, (480, 640, 3), dtype=np.uint8)
@@ -309,6 +422,7 @@ def selftest() -> int:
             "wrist image": tuple(item["observation.images.wrist"].shape) == (3, 480, 640),
             "front image": tuple(item["observation.images.front"].shape) == (3, 480, 640),
             "stalled camera detected": stale_ok,
+            **{f"cut: {k}": v for k, v in cut_checks.items()},
             "idle start trimmed to 0.3 s before the first move (100 -> 49 frames)": trim_ok,
             "action recorded": abs(float(item["action"][0]) - 0.52) < 1e-4,
             "gripper in last episode": abs(float(ds[ds.num_frames - 1]["action"][6]) - 1.0) < 1e-4,

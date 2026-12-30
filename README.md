@@ -41,7 +41,16 @@ python teleop_main.py --gripper-open-pct 60 --dataset-name ur5e_marker_insert_v2
   --task "pick up the marker from the round container, insert it into the small hole, then place it back in the round container"
 ```
 
-Keys: `SPACE` then `y` (UR3e freedrive and the UR5e follows), `R` start recording, `S` save, `D` discard, `G` gripper, `V` camera window, `Q` quit. Press the pedal to close the gripper on the marker and again to open it.
+Keys: `SPACE` then `y` (UR3e freedrive and the UR5e follows), `R` start recording, `C` cut here and continue with the next task (see below), `S` save, `D` discard, `G` gripper, `V` camera window, `Q` quit. Press the pedal to close the gripper on the marker and again to open it.
+
+**Multi-step recording with `C`.** To record a sequence as separate episodes (one task text each, for a controller that hands one step at a time to the model), give the steps in order and press `C` where one ends and the next begins:
+
+```bash
+python teleop_main.py --gripper-open-pct 60 --dataset-name my_dataset \
+  --task "pick up the pipette" --next-task "dispense" --next-task "place the pipette"
+```
+
+`C` cuts the recording at that point with no pause; the following frames get the next text. A `C` after the last text, or right after a cut (empty part), is ignored. `S` saves every part as its own episode; `D` discards all parts. The status line shows the part, e.g. `REC 2/3`. The idle-start trim applies only to the first part.
 
 Per episode: reach the marker, close the gripper, insert it into the small hole **while still holding it**, withdraw, lower it back into its container, open the gripper, then `S`. Tips:
 - **Use `--gripper-open-pct 60`**, which matches how the runner opens the gripper (see [Recording](#recording-demonstrations-lerobotdataset)).
@@ -276,7 +285,7 @@ python teleop_main.py --task "pick up the beans"
 python teleop_main.py --dataset-name beans_v1 --dataset-root datasets   # an existing dataset is appended to, not overwritten
 ```
 
-Keys: `SPACE` freedrive (then `y` to follow), `R` start recording, `S` stop and save, `D` discard, `V` camera window, `E` toggle follow, `Q` quit.
+Keys: `SPACE` freedrive (then `y` to follow), `R` start recording, `C` cut to the next `--next-task`, `S` stop and save, `D` discard (all parts), `V` camera window, `E` toggle follow, `Q` quit.
 
 - Recording only works while the UR5e is following the UR3e, so every recorded `action` was really sent to the arm.
 - Per frame (30 Hz): `observation.state` (6 UR5e joint angles, rad), `observation.images.side`, `observation.images.wrist` and `observation.images.front` when connected (480×640 RGB, stored as MP4), `action` (the 6 joint targets sent to the UR5e) and the `task` text.

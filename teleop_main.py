@@ -12,8 +12,10 @@ Controls:
   E       - toggle FOLLOW on/off while the UR3e is in freedrive (same prompt / slow match move)
   R       - start recording an episode (only while the UR5e is following the UR3e). The still start is trimmed
             automatically: frames are kept from 0.3 s before the leader first moves (--no-trim-idle to keep them)
+  C       - while recording: cut here and continue with the next task (--next-task "text", repeatable). Each part
+            is saved as its own episode with its own task text; extra C presses after the last text are ignored
   S       - stop and SAVE the episode to the dataset (video encoding can take a few seconds)
-  D       - discard the current episode
+  D       - discard the current episode (all its parts, if it was cut)
   G       - toggle the UR5e gripper from the keyboard (same as a pedal press)
   V       - toggle the live camera window
   Q       - quit (freedrive and following are always stopped on exit)
@@ -31,7 +33,7 @@ UR5e joint steps are clipped to --max-step rad per cycle.
 Usage:
   python teleop_main.py [--no-cameras] [--no-display] [--no-gripper] [--gripper-open-pct 40] [--hz 30] [--max-step 0.08] [--lookahead 0.05] [--gain 600]
                         [--pedal-input CI4] [--pedal-mode toggle|hold] [--pedal-debounce-ms 80]
-                        [--task "grasp the clear pitcher"] [--dataset-name ur5e_grasp_pitcher] [--dataset-root datasets] [--no-video]
+                        [--task "grasp the clear pitcher"] [--next-task "..."] [--dataset-name ur5e_grasp_pitcher] [--dataset-root datasets] [--no-video]
 
 Recorded data goes to <dataset-root>/<dataset-name> (default datasets/ur5e_grasp_pitcher, task "grasp the clear pitcher").
 Episodes from later sessions are appended to the same dataset, so keep the same name to collect one task over several sessions.
@@ -124,6 +126,10 @@ def main() -> int:
     parser.add_argument("--pedal-mode", choices=["toggle", "hold"], default="toggle")
     parser.add_argument("--pedal-debounce-ms", type=float, default=80.0)
     parser.add_argument("--task", default="grasp the clear pitcher", help="task description stored with every frame")
+    parser.add_argument("--next-task", action="append", default=[], metavar="TEXT",
+                        help="task text of the NEXT part of a recording; repeat it for more parts. While recording, C ends "
+                             "the current part and continues with the next text, and each part is saved as its own episode. "
+                             "C after the last text is ignored")
     parser.add_argument("--dataset-name", default="ur5e_grasp_pitcher",
                         help="dataset folder; if it already exists new episodes are appended to it")
     parser.add_argument("--dataset-root", default="datasets", help="folder that holds the recorded datasets")
@@ -184,6 +190,7 @@ def main() -> int:
         root=Path(args.dataset_root) / args.dataset_name,
         fps=int(args.hz),
         task=args.task,
+        tasks=[args.task, *args.next_task],
         use_videos=not args.no_video,
         repo_id=f"local/{args.dataset_name}",
         trim_idle=not args.no_trim_idle,
@@ -284,6 +291,8 @@ def main() -> int:
                     else:
                         print()
                         recorder.start()
+                elif key == "c":
+                    recorder.cut()  # split the recording here and continue with the next task (--next-task)
                 elif key == "s":
                     recorder.save()
                 elif key == "d":
@@ -317,7 +326,7 @@ def main() -> int:
 
                 joints = [f"{obs[f'{n}.pos']:.2f}" for n in JOINT_NAMES]
                 state = f"{'FREEDRIVE' if leader.freedrive_on else '         '} | {'FOLLOW' if following else '      '}"
-                rec = f"REC {recorder.frames:5d}fr" if recorder.recording else "           "
+                rec = f"REC {recorder.part_label}{recorder.frames:5d}fr" if recorder.recording else "           "
                 grip = f" | GRIP {'closed' if grip_cmd > 0.5 else 'open  '}" if pedal is not None else ""
                 stale = f" | STALLED: {','.join(recorder.stalled)}" if recorder.stalled else ""
                 print(f"\r{rec} | {state}{grip}{stale} | UR5e q={joints}   ", end="", flush=True)
