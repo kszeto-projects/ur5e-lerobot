@@ -290,6 +290,17 @@ deploy/run_gpu.sh offline                              # compare predictions wit
 
 Every run writes `deploy/runs/run_<time>.csv` (state, predicted gripper, actions, plus the close-trigger values per tick) and `deploy/runs/run_<time>_frames/` (wrist snapshots every 0.5 s), for tuning.
 
+### Marker model (`deploy/ur5e_marker_smolvla/`)
+
+SmolVLA fine-tuned from `lerobot/smolvla_base` (20k steps, 24 episodes of `ur5e_marker_insert`, trained remotely with `remote_training_pipette/`). Task: pick the marker from the black container, insert it into the small hole while holding it, put it back in the container. It was trained with the `external` camera name, and no pitcher data. See [deploy/ur5e_marker_smolvla/RUN_ON_ROBOT.md](deploy/ur5e_marker_smolvla/RUN_ON_ROBOT.md) for the dry run and first live run:
+
+```bash
+MODEL=marker deploy/run_gpu.sh robot --dry-run --duration 20 --no-vision-close --grip-release-sec 0.5 \
+    --task "pick up the marker from the black container, insert it into the small hole, then place it back in the container"
+```
+
+`--task` is required (it must match the training text), `--no-vision-close` switches off the pitcher-handle trigger, and `--grip-release-sec 0.5` lets the gripper re-open at the end (the default never re-opens once closed). Weights (`model.safetensors`) and the tarball are not in git.
+
 ### What the runner does (`deploy/ur5e_grasp_smolvla/run_smolvla_ur5e.py`)
 
 1. **Gripper opens first.** If the gripper is closed at the start it is opened (to `--gripper-open-pct`, default 40%) before the home move.
