@@ -401,7 +401,7 @@ MODEL=marker deploy/run_gpu.sh robot --dry-run --duration 20 --no-vision-close -
 
 ### Possible improvement: a better leader arm
 
-The UR3e leader is hard to demonstrate with: it has to be hand-guided in freedrive, which introduces jerk, and recording needs **two hands plus a foot pedal** (one hand guides the arm, the other keeps the freedrive enabled, and the pedal closes the gripper). That makes the demonstrations slower and less smooth than they could be (the marker episodes ran 70-80 s at first). A good next step is to replace it with a **GELLO-style leader arm built for the UR5e**: a lightweight arm with the same joint layout as the follower, which maps joint-for-joint, can be moved with one hand and carries its own gripper trigger, so the foot pedal and the freedrive mode would no longer be needed. It would need a new leader class (similar to `UR3eLeader` in `lerobot_patches/`) that reads the leader's joint encoders, and the recorder and policy code would stay the same.
+The UR3e leader is hard to demonstrate with: it has to be hand-guided in freedrive, which introduces jerk, and recording needs **two hands plus a foot pedal** (for the gripper). That makes the demonstrations harder to do smoothly. A good next step is to replace it with a **GELLO-style leader arm built for the UR5e**: a lightweight arm with the same joint layout as the follower, which maps joint-for-joint, can be moved with one hand and carries its own gripper trigger, so the foot pedal and the freedrive mode would no longer be needed. It would need a new leader class (similar to `UR3eLeader` in `lerobot_patches/`) that reads the leader's joint encoders, and the recorder and policy code would stay the same.
 
 ## Git notes
 
