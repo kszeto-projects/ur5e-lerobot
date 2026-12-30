@@ -14,7 +14,7 @@ from lerobot.robots.ur5e_follower import UR5eFollower, UR5eFollowerConfig
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--ip", default="192.168.0.99")
-parser.add_argument("--cameras", action="store_true", help="also read the external (RealSense) and wrist (Orbbec) cameras")
+parser.add_argument("--cameras", action="store_true", help="also read the side (RealSense), front (RealSense, if plugged in) and wrist (Orbbec) cameras")
 parser.add_argument("--no-gripper", action="store_true")
 args = parser.parse_args()
 

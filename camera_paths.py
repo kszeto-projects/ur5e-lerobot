@@ -1,5 +1,10 @@
 """Resolve camera device paths at runtime.
 
+Cameras: `side` (fixed RealSense D435 at the side of the workspace), `front` (second RealSense D435 facing the robot,
+optional) and `wrist` (Orbbec Gemini 335Lg on the UR5e). Both RealSenses have the same USB ids and no USB serial, so they
+are told apart by the USB port they are plugged into (REALSENSE_PORTS below): if you move a camera to another port,
+update that table.
+
 The RealSense D435 exposes several /dev/video nodes (depth, IR, metadata, colour). Its
 /dev/v4l/by-id/...-index0 link is ambiguous: the depth node and the colour node both claim it, and
 udev points it at whichever enumerated last, so it can land on the depth stream (Z16), which OpenCV
@@ -13,6 +18,8 @@ import subprocess
 
 REALSENSE_VENDOR = "8086"
 ORBBEC_VENDOR = "2bc5"
+# USB port path of each RealSense (the "usb-0:<port>:" part of /dev/v4l/by-path/...). Check with `ls -l /dev/v4l/by-path`.
+REALSENSE_PORTS = {"side": "3.1", "front": "4.1"}
 
 
 def _is_color_node(dev: str, vendor: str) -> bool:
@@ -28,25 +35,43 @@ def _is_color_node(dev: str, vendor: str) -> bool:
     return "'YUYV'" in out or "'MJPG'" in out
 
 
-def _find_color(vendor: str, name: str) -> str:
-    """Stable by-path link (falls back to /dev/videoN) of the colour stream of the camera with this USB vendor id."""
+def _by_path(dev: str) -> str:
+    """The stable /dev/v4l/by-path link of /dev/videoN (the node itself if there is none)."""
+    node = os.path.basename(dev)
+    for link in glob.glob("/dev/v4l/by-path/*"):
+        if os.path.basename(os.path.realpath(link)) == node:
+            return link
+    return dev
+
+
+def _find_color(vendor: str, name: str, port: str | None = None) -> str:
+    """Stable by-path link (falls back to /dev/videoN) of the colour stream of the camera with this USB vendor id
+    (and, if `port` is given, plugged into that USB port)."""
     for dev in sorted(glob.glob("/dev/video*"), key=lambda p: int(p[len("/dev/video"):])):
+        link = _by_path(dev)
+        if port is not None and f"usb-0:{port}:" not in link:
+            continue
         if _is_color_node(dev, vendor):
-            node = os.path.basename(dev)
-            for link in glob.glob("/dev/v4l/by-path/*"):
-                if os.path.basename(os.path.realpath(link)) == node:
-                    return link
-            return dev
-    raise RuntimeError(f"{name} colour stream not found (is it plugged in? check `dmesg | grep usb`)")
+            return link
+    where = f" on USB port {port}" if port else ""
+    raise RuntimeError(f"{name} colour stream{where} not found (is it plugged in? check `dmesg | grep usb`)")
 
 
-def find_realsense_color() -> str:
-    return _find_color(REALSENSE_VENDOR, "RealSense")
+def find_realsense_color(camera: str = "side") -> str:
+    """Colour stream of the RealSense mounted as `camera` ("side" or "front"), found by its USB port."""
+    return _find_color(REALSENSE_VENDOR, f"RealSense ({camera})", REALSENSE_PORTS[camera])
 
 
 def find_orbbec_color() -> str:
     return _find_color(ORBBEC_VENDOR, "Orbbec")
 
 
-def camera_paths() -> dict[str, str]:
-    return {"external": find_realsense_color(), "wrist": find_orbbec_color()}
+def camera_paths(front: bool = True) -> dict[str, str]:
+    """{"side": ..., "wrist": ..., "front": ...}. `front` is left out if that camera is not plugged in (or front=False)."""
+    paths = {"side": find_realsense_color("side"), "wrist": find_orbbec_color()}
+    if front:
+        try:
+            paths["front"] = find_realsense_color("front")
+        except RuntimeError:
+            pass
+    return paths

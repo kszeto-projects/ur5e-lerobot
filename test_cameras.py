@@ -23,7 +23,7 @@ import cv2
 
 COLOR_FORMATS = {"YUYV", "UYVY", "MJPG", "NV12", "NV21", "RGB3", "BGR3", "YU12", "YV12", "RGBP"}
 # Mounting role of each camera, matched against the camera name (case-insensitive).
-ROLES = {"realsense": "external", "orbbec": "wrist"}  # RealSense D435 = fixed external camera, Orbbec = on the UR5e wrist
+ROLES = {"realsense": "side", "orbbec": "wrist"}  # RealSense D435 = fixed side camera (a 2nd one is "front", see camera_paths.py), Orbbec = on the UR5e wrist
 
 
 def role_of(name: str) -> str | None:

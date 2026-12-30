@@ -19,7 +19,7 @@ Task instruction seen in training (pass it exactly):
 
 No `run.sh` / `run_smolvla_ur5e.py` in this bundle. The training PC's copy of the runner only knows the
 camera name `overhead`; this model is trained with `external`. Use the robot PC's current runner
-(`deploy/run_gpu.sh`, GPU inference in Docker), which names the fixed camera `external`.
+(`deploy/run_gpu.sh`, GPU inference in Docker), which names the fixed camera `side` and feeds it to this model as `external` (automatic).
 
 ## Install on the robot PC
 

@@ -10,7 +10,7 @@ Integration of Universal Robots arms with [LeRobot](https://github.com/huggingfa
 | Follower arm | Universal Robots UR5e, `192.168.0.99` |
 | Gripper | Robotiq 2F-85 on the UR5e (URCap socket, port 63352), controlled by a foot pedal while recording |
 | Pedal | Foot pedal on the UR3e Configurable Input 4 (CI4), read over RTDE |
-| Cameras | `external` Intel RealSense (fixed mount), `wrist` Orbbec Gemini 335Lg (both streamed through OpenCV/V4L2, MJPG) |
+| Cameras | `side` Intel RealSense D435 (fixed mount), `front` a second RealSense D435 (optional, faces the robot), `wrist` Orbbec Gemini 335Lg (all streamed through OpenCV/V4L2; the wrist one as MJPG) |
 | Workstation | NVIDIA Jetson AGX Orin (JetPack 6, aarch64), Python 3.12; policy inference runs in a Docker container (see below) |
 
 ## What's Working
@@ -193,7 +193,7 @@ Notes:
 
 ## Recording Demonstrations (LeRobotDataset)
 
-`teleop_main.py` is the main script: UR3e leader, UR5e follower, live view of both cameras (`external` = RealSense, `wrist` = Orbbec), and recording through `record_demo.py` into a [LeRobotDataset](https://github.com/huggingface/lerobot).
+`teleop_main.py` is the main script: UR3e leader, UR5e follower, live view of the cameras (`side` and `front` = RealSense, `wrist` = Orbbec; a camera that stops updating shows `STALLED` in the status line), and recording through `record_demo.py` into a [LeRobotDataset](https://github.com/huggingface/lerobot).
 
 ```bash
 python teleop_main.py                       # task "grasp the clear pitcher", dataset datasets/ur5e_grasp_pitcher
@@ -204,17 +204,19 @@ python teleop_main.py --dataset-name beans_v1 --dataset-root datasets   # an exi
 Keys: `SPACE` freedrive (then `y` to follow), `R` start recording, `S` stop and save, `D` discard, `V` camera window, `E` toggle follow, `Q` quit.
 
 - Recording only works while the UR5e is following the UR3e, so every recorded `action` was really sent to the arm.
-- Per frame (30 Hz): `observation.state` (6 UR5e joint angles, rad), `observation.images.external`, `observation.images.wrist` (480×640 RGB, stored as MP4), `action` (the 6 joint targets sent to the UR5e) and the `task` text.
+- Per frame (30 Hz): `observation.state` (6 UR5e joint angles, rad), `observation.images.side`, `observation.images.wrist` and `observation.images.front` when connected (480×640 RGB, stored as MP4), `action` (the 6 joint targets sent to the UR5e) and the `task` text.
 - Saving an episode encodes the video and takes roughly as long as the episode itself (5 s of video took 5 s), so the UR5e pauses briefly while it saves.
 - Quit with an unsaved episode and it is discarded: press `S` first.
 - Check the recorder without any robot: `python record_demo.py --selftest`.
-- Camera note: both cameras share one USB 2.0 bus, so the wrist camera streams MJPG (uncompressed it stalls after a few seconds).
+- **The still start of each episode is trimmed automatically.** Recording keeps frames from 0.3 s before the leader first moves (`--idle-thresh 0.02` rad, `--preroll-sec 0.3`, `--no-trim-idle` to turn it off), so you can press `R` and then start moving. The first 24 marker demos had 2.8-5.4 s of a still arm at the start; a policy trained on that sat still at the start pose when run on the robot. `remote_training_pipette/convert_trim_dataset.py SRC DST` applies the same rule to an existing dataset (and gives it the `side`/`wrist`/`front` layout).
+- **Gripper opening: record with `--gripper-open-pct 60` to match the runner.** The two programs read the percentage differently: `teleop_main.py` opens the gripper to `1 - pct/100` of its travel toward closed (`--gripper-open-pct 40` = a narrow opening), while `run_gpu.sh` passes `--gripper-open-pct 40` to the runner, which uses `pct/100` (a wider opening). Demos recorded with the teleop default therefore show a narrower open gripper than the runner produces, and the measured gripper value of a held object differs too (a held marker read 0.44 in those demos but 0.58-0.63 on the robot). Use `60` when recording for a model that will run with `run_gpu.sh`.
+- A camera that repeats the exact same frame for 0.5 s is flagged (`STALLED: <camera>` in the status line, and a warning when you save). The wrist camera streams MJPG (uncompressed streams from several cameras on one USB 2.0 bus saturate it), and it drops a corrupt frame every few seconds, which is ignored (`python test_camera_bad_frame.py`).
 
 Extra packages for recording: `uv pip install datasets pandas pyarrow av jsonlines` (do not install `lerobot[dataset]`: it pulls in `opencv-python-headless`, which breaks the camera window).
 
 ### Camera names
 
-The fixed camera is called **`external`** (it was `overhead` when only the top-down view existed). New recordings, `camera_paths.py`, `teleop_main.py`, `record_demo.py`, the launcher (`--external`) and the pipette training bundle all use `external`. The **existing pitcher datasets and checkpoints keep `overhead`** (it is baked into their saved features and preprocessor), so: the runner automatically maps the live `external` camera to whichever name the loaded checkpoint was trained with (`--overhead` still works as an alias of `--external`), and `record_demo.py` refuses to append `external` episodes to an old `overhead` dataset (use a new `--dataset-name`).
+The cameras are called **`side`** (the fixed RealSense; it was `external`, and `overhead` before that), **`front`** (a second RealSense) and **`wrist`**. New recordings, `camera_paths.py`, `teleop_main.py`, `record_demo.py`, the launcher (`--side`) and the pipette training script use these names. The two RealSenses have identical USB ids and no serial number, so `camera_paths.py` tells them apart by USB port (`REALSENSE_PORTS`: `side` = port 3.1, `front` = port 4.1); if you move one to another port, update that table (`ls -l /dev/v4l/by-path`). **Existing datasets and checkpoints keep their old names** (`overhead` for the pitcher models, `external` for the first marker model: baked into their saved features and preprocessor), so: the runner automatically maps the live `side` camera to whichever name the loaded checkpoint was trained with (`--external` and `--overhead` still work as aliases of `--side`), and `record_demo.py` refuses to append `side` episodes to an old dataset with a different camera name (use a new `--dataset-name`). `python test_camera_names.py` checks all of this; `python test_camera_bad_frame.py` checks that a corrupt frame is skipped (the Orbbec's MJPG stream drops a frame every few seconds, which LeRobot's camera thread ignores).
 
 ## Foot Pedal -> Gripper
 
@@ -252,7 +254,7 @@ pip install torch torchvision && pip install -e "./lerobot[smolvla]"
 # place bundle: ./train_smolvla_place.sh
 ```
 
-The scripts call `lerobot-train --policy.path=lerobot/smolvla_base` with the camera rename `overhead->camera1, wrist->camera2` (the pitcher datasets/models; the pipette bundle uses `external->camera1`) and `--policy.empty_cameras=1`. Copy `outputs/<run>/checkpoints/last/pretrained_model` back into `deploy/<name>/model/`.
+The scripts call `lerobot-train --policy.path=lerobot/smolvla_base` with the camera rename `overhead->camera1, wrist->camera2` (the pitcher datasets/models; `train_smolvla_pipette.sh` uses `side->camera1`) and `--policy.empty_cameras=1`. Copy `outputs/<run>/checkpoints/last/pretrained_model` back into `deploy/<name>/model/`.
 
 Checkpoints in this repo (the `model.safetensors` weights are **gitignored**, ~900 MB each; the configs and processor files are tracked):
 
@@ -292,7 +294,7 @@ Every run writes `deploy/runs/run_<time>.csv` (state, predicted gripper, actions
 
 ### Marker model (`deploy/ur5e_marker_smolvla/`)
 
-SmolVLA fine-tuned from `lerobot/smolvla_base` (20k steps, 24 episodes of `ur5e_marker_insert`, trained remotely with `remote_training_pipette/`). Task: pick the marker from the black container, insert it into the small hole while holding it, put it back in the container. It was trained with the `external` camera name, and no pitcher data. See [deploy/ur5e_marker_smolvla/RUN_ON_ROBOT.md](deploy/ur5e_marker_smolvla/RUN_ON_ROBOT.md) for the dry run and first live run:
+SmolVLA fine-tuned from `lerobot/smolvla_base` (20k steps, 24 episodes of `ur5e_marker_insert`, trained remotely with `remote_training_pipette/`). Task: pick the marker from the black container, insert it into the small hole while holding it, put it back in the container. It was trained with the camera name `external`, which is now `side` (the runner maps it), and no pitcher data. See [deploy/ur5e_marker_smolvla/RUN_ON_ROBOT.md](deploy/ur5e_marker_smolvla/RUN_ON_ROBOT.md) for the dry run and first live run:
 
 ```bash
 MODEL=marker deploy/run_gpu.sh robot --dry-run --duration 20 --no-vision-close --grip-release-sec 0.5 \

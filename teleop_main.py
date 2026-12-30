@@ -10,7 +10,8 @@ Controls:
               n = freedrive only, UR5e does not move
               any other key = cancel
   E       - toggle FOLLOW on/off while the UR3e is in freedrive (same prompt / slow match move)
-  R       - start recording an episode (only while the UR5e is following the UR3e)
+  R       - start recording an episode (only while the UR5e is following the UR3e). The still start is trimmed
+            automatically: frames are kept from 0.3 s before the leader first moves (--no-trim-idle to keep them)
   S       - stop and SAVE the episode to the dataset (video encoding can take a few seconds)
   D       - discard the current episode
   G       - toggle the UR5e gripper from the keyboard (same as a pedal press)
@@ -60,19 +61,20 @@ from teleop_freedrive import Keyboard
 ALIGN_TOLERANCE = 0.05  # rad; below this the arms count as already aligned
 
 
-# Both cameras share one USB 2.0 bus; two uncompressed 640x480@30 streams saturate it and the wrist camera
-# stalls after a few seconds. MJPG (compressed) on the wrist camera fixes that.
+# The wrist camera uses compressed video (MJPG): uncompressed streams from several cameras on one USB 2.0 bus
+# saturate it and the wrist camera used to stall after a few seconds.
 CAMERA_FOURCC = {"wrist": "MJPG"}
 
 
 def on_step(obs: dict, action: dict, following: bool, recorder: DemoRecorder) -> None:
     """Called once per control cycle with the follower's observation and the action (UR5e joint targets,
-    gripper 0-1) taken from the leader. `obs` holds '<joint>.pos' floats plus 'external' / 'wrist'
+    gripper 0-1) taken from the leader. `obs` holds '<joint>.pos' floats plus 'side' / 'wrist' (and 'front' if connected)
     (H, W, 3) uint8 RGB images. `action` is the clipped command actually sent while following.
 
     Records the frame while an episode is being recorded and the UR5e is following (so `action` is a
     command that was really sent). Add other per-step work (e.g. running a policy) here.
     """
+    recorder.check_cameras(obs)  # notes cameras that stop updating (shown in the status line, warned on save)
     if recorder.recording and following:
         recorder.add_frame(obs, action)
 
@@ -124,6 +126,12 @@ def main() -> int:
                         help="dataset folder; if it already exists new episodes are appended to it")
     parser.add_argument("--dataset-root", default="datasets", help="folder that holds the recorded datasets")
     parser.add_argument("--no-video", action="store_true", help="store camera frames as images instead of MP4 video")
+    parser.add_argument("--no-trim-idle", action="store_true",
+                        help="record from the moment R is pressed. By default the still start of an episode is dropped: "
+                             "recording begins --preroll-sec before the leader first moves")
+    parser.add_argument("--idle-thresh", type=float, default=0.02, metavar="RAD",
+                        help="the leader counts as moving once any joint (or the gripper) is this far from its first value")
+    parser.add_argument("--preroll-sec", type=float, default=0.3, help="seconds of stillness kept before the first move")
     args = parser.parse_args()
     if not 5.0 <= args.gripper_open_pct <= 100.0:
         parser.error("--gripper-open-pct must be between 5 and 100")
@@ -176,6 +184,9 @@ def main() -> int:
         task=args.task,
         use_videos=not args.no_video,
         repo_id=f"local/{args.dataset_name}",
+        trim_idle=not args.no_trim_idle,
+        idle_thresh=args.idle_thresh,
+        preroll_sec=args.preroll_sec,
     )
     print(__doc__)
     print("─" * 50)
@@ -306,7 +317,8 @@ def main() -> int:
                 state = f"{'FREEDRIVE' if leader.freedrive_on else '         '} | {'FOLLOW' if following else '      '}"
                 rec = f"REC {recorder.frames:5d}fr" if recorder.recording else "           "
                 grip = f" | GRIP {'closed' if grip_cmd > 0.5 else 'open  '}" if pedal is not None else ""
-                print(f"\r{rec} | {state}{grip} | UR5e q={joints}   ", end="", flush=True)
+                stale = f" | STALLED: {','.join(recorder.stalled)}" if recorder.stalled else ""
+                print(f"\r{rec} | {state}{grip}{stale} | UR5e q={joints}   ", end="", flush=True)
 
                 sleep_t = dt - (time.time() - t_start)
                 if sleep_t > 0:

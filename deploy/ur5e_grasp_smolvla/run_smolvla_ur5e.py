@@ -21,7 +21,7 @@ robot     Live control. Safety layers: start-pose check, joint-space box from th
     python inference/run_smolvla_ur5e.py robot \
         --checkpoint outputs/ur5e_grasp_smolvla/checkpoints/last/pretrained_model \
         --task "grasp the clear pitcher" \
-        --external opencv:0 --wrist opencv:2 --dry-run
+        --side opencv:0 --wrist opencv:2 --dry-run
 """
 
 from __future__ import annotations
@@ -54,17 +54,28 @@ from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 # Order of the state/action vectors in the dataset (and therefore in the policy).
 MOTOR_NAMES = ["shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3", "gripper"]
 STATE_KEY, IMG_PREFIX = "observation.state", "observation.images."
-CAMERAS = ("external", "wrist")  # robot camera names == dataset camera names; the checkpoint renames them
-# Datasets/checkpoints made before the camera was renamed call the external camera "overhead".
-LEGACY_CAMERA_NAMES = {"external": "overhead"}
+CAMERAS = ("side", "wrist")  # robot camera names == dataset camera names; the checkpoint renames them
+# The fixed camera used to be called "overhead", then "external"; checkpoints and datasets made before the rename
+# to "side" still use those names.
+LEGACY_SIDE_NAMES = ("external", "overhead")
 
 
 def checkpoint_camera_aliases(checkpoint: Path) -> dict[str, str]:
     """Live camera name -> the name this checkpoint was trained with (its saved preprocessor renames that to camera1/2)."""
     txt = (Path(checkpoint) / "policy_preprocessor.json").read_text()
-    if f"{IMG_PREFIX}external" in txt:
+    if f"{IMG_PREFIX}side" in txt:
         return {}
-    return dict(LEGACY_CAMERA_NAMES) if f"{IMG_PREFIX}overhead" in txt else {}
+    for old in LEGACY_SIDE_NAMES:
+        if f"{IMG_PREFIX}{old}" in txt:
+            return {"side": old}
+    return {}
+
+
+def dataset_camera_key(sample: dict, cam: str) -> str:
+    """Key of camera `cam` in a dataset sample, falling back to the legacy names of the fixed camera."""
+    if IMG_PREFIX + cam in sample or cam != "side":
+        return IMG_PREFIX + cam
+    return next((IMG_PREFIX + old for old in LEGACY_SIDE_NAMES if IMG_PREFIX + old in sample), IMG_PREFIX + cam)
 
 
 log = logging.getLogger("smolvla_ur5e")
@@ -191,7 +202,7 @@ def run_offline(args: argparse.Namespace) -> None:
         pred, true, lat = [], [], []
         for i in range(n):
             s = ds[i]
-            images = {c: (s[IMG_PREFIX + (LEGACY_CAMERA_NAMES.get(c, c) if IMG_PREFIX + c not in s else c)] * 255).round().to(torch.uint8).permute(1, 2, 0).numpy() for c in CAMERAS}
+            images = {c: (s[dataset_camera_key(s, c)] * 255).round().to(torch.uint8).permute(1, 2, 0).numpy() for c in CAMERAS}
             a, dt = runner(s[STATE_KEY].numpy(), images, args.task or s["task"])
             pred.append(a), true.append(s["action"].numpy()), lat.append(dt)
         pred, true, lat = np.stack(pred), np.stack(true), np.array(lat)
@@ -268,7 +279,7 @@ def run_robot(args: argparse.Namespace) -> None:
         gripper_open_pos=args.gripper_open_pct / 100.0,
         control_hz=args.fps,
         max_relative_target=args.max_step,
-        cameras={"external": camera_config(args.external, args.fps), "wrist": camera_config(args.wrist, args.fps)},
+        cameras={"side": camera_config(args.side, args.fps), "wrist": camera_config(args.wrist, args.fps)},
     ))
 
     stop = {"flag": False}
@@ -540,7 +551,7 @@ def main() -> None:
 
     rob = sub.add_parser("robot", parents=[common], help="run on the UR5e")
     rob.add_argument("--task", required=True, help='e.g. "grasp the clear pitcher" (must match training text)')
-    rob.add_argument("--external", "--overhead", dest="external", required=True,
+    rob.add_argument("--side", "--external", "--overhead", dest="side", required=True,
                      help="realsense:<serial>[,exposure=N,gain=N,white_balance=N] or opencv:<index|path>")
     rob.add_argument("--wrist", required=True, help="opencv:<index|path> or realsense:<serial>")
     rob.add_argument("--ip", default="192.168.0.99")

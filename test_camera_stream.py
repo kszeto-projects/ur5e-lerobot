@@ -1,8 +1,8 @@
 """
-Live view of the external camera (Intel RealSense D435, fixed mount).
+Live view of the side camera (Intel RealSense D435, fixed mount); --camera front for the 2nd RealSense.
 
 Usage:
-    python test_camera_stream.py                  # external camera
+    python test_camera_stream.py                  # side camera
     python test_camera_stream.py --camera wrist   # Orbbec on the UR5e wrist
     python test_camera_stream.py --camera both    # side by side
     python test_camera_stream.py --seconds 5      # auto-quit (smoke test)
@@ -42,7 +42,7 @@ def open_camera(name: str, width: int, height: int, fps: int) -> cv2.VideoCaptur
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Live camera view")
-    parser.add_argument("--camera", choices=["external", "wrist", "both"], default="external")
+    parser.add_argument("--camera", choices=["side", "front", "wrist", "both"], default="side")
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=480)
     parser.add_argument("--fps", type=int, default=30)
@@ -53,7 +53,7 @@ def main() -> int:
         print("No display found (DISPLAY is not set). Run this from a desktop session, not over plain SSH.")
         return 1
 
-    names = ["external", "wrist"] if args.camera == "both" else [args.camera]
+    names = ["side", "wrist"] if args.camera == "both" else [args.camera]
     caps = {n: open_camera(n, args.width, args.height, args.fps) for n in names}
     for n, cap in caps.items():
         print(f"{n}: {int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))}")

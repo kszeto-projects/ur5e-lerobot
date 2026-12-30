@@ -14,7 +14,7 @@ MODEL=marker deploy/run_gpu.sh robot --dry-run --duration 20 \
   --no-vision-close --grip-release-sec 0.5
 ```
 
-Check: the camera window shows the `external` and `wrist` views (not swapped), and the logged targets stay close to
+Check: the camera window shows the `side` (the model's `external`) and `wrist` views (not swapped), and the logged targets stay close to
 the current pose.
 
 ## 2. First live run (short)
